@@ -59,13 +59,13 @@ jobs:
       - id: threads
         if: inputs.review-pr != ''
         continue-on-error: true
-        uses: ftes/ci/review-threads@6f19156052da99a0cf42268f5d9fd19f437e6b01
+        uses: ftes/ci/review-threads@41939eef91514e8ac6b33a1d6e7923edc42f4628 # v1.0.14
         with:
           prs: ${{ inputs.review-pr }}
           authors: claude opencode-agent coderabbitai
           recover: false
       - id: plan
-        uses: ftes/ci/opencode-scheduled@6f19156052da99a0cf42268f5d9fd19f437e6b01
+        uses: ftes/ci/opencode-scheduled@41939eef91514e8ac6b33a1d6e7923edc42f4628 # v1.0.14
         with:
           phase: plan
           mode: ${{ inputs.mode }}
@@ -87,24 +87,12 @@ jobs:
 
   check:
     needs: plan
-    if: needs.plan.outputs.has-patch == 'true'
+    if: needs.plan.outputs.has-patch == 'true' && !(github.repository == 'ftes/fluffy' && inputs.mode == 'fix')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
-    services:
-      postgres:
-        image: ${{ github.repository == 'ftes/fluffy' && inputs.mode == 'fix' && 'postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42' || '' }}
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 1s
-          --health-timeout 5s
-          --health-retries 30
-    steps:
+    steps: &candidate-check-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.checkout-sha }}
@@ -114,7 +102,7 @@ jobs:
           artifact-ids: ${{ needs.plan.outputs.artifact }}
           path: ${{ runner.temp }}/scheduled-candidate
           merge-multiple: true
-      - uses: ftes/ci/opencode-scheduled@6f19156052da99a0cf42268f5d9fd19f437e6b01
+      - uses: ftes/ci/opencode-scheduled@41939eef91514e8ac6b33a1d6e7923edc42f4628 # v1.0.14
         with:
           phase: check
           mode: ${{ inputs.mode }}
@@ -159,11 +147,34 @@ jobs:
               ;;
           esac
 
+  check-fluffy-fix:
+    needs: plan
+    if: needs.plan.outputs.has-patch == 'true' && github.repository == 'ftes/fluffy' && inputs.mode == 'fix'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 1s
+          --health-timeout 5s
+          --health-retries 30
+    steps: *candidate-check-steps
+
   publish:
-    needs: [plan, check]
+    needs: [plan, check, check-fluffy-fix]
     if: >-
       !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.artifact != '' &&
-      (needs.check.result == 'success' || (needs.check.result == 'skipped' && needs.plan.outputs.has-patch == 'false'))
+      ((needs.check.result == 'success' && needs.check-fluffy-fix.result == 'skipped') ||
+       (needs.check.result == 'skipped' && needs.check-fluffy-fix.result == 'success') ||
+       (needs.plan.outputs.has-patch == 'false' && needs.check.result == 'skipped' && needs.check-fluffy-fix.result == 'skipped'))
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 10
     permissions:
@@ -187,7 +198,7 @@ jobs:
       - id: threads
         if: inputs.review-pr != ''
         continue-on-error: true
-        uses: ftes/ci/review-threads@6f19156052da99a0cf42268f5d9fd19f437e6b01
+        uses: ftes/ci/review-threads@41939eef91514e8ac6b33a1d6e7923edc42f4628 # v1.0.14
         env:
           REVIEW_THREADS_DIR: ${{ runner.temp }}/scheduled-review-threads
         with:
@@ -195,7 +206,7 @@ jobs:
           authors: claude opencode-agent coderabbitai
           require-snapshot: true
       - id: publish
-        uses: ftes/ci/opencode-scheduled@6f19156052da99a0cf42268f5d9fd19f437e6b01
+        uses: ftes/ci/opencode-scheduled@41939eef91514e8ac6b33a1d6e7923edc42f4628 # v1.0.14
         env:
           REVIEW_THREADS_DIR: ${{ runner.temp }}/scheduled-review-threads
         with:
