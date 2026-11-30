@@ -9,6 +9,9 @@ description: Installs the repo's Erlang and Elixir with mise, restores deps and 
 #     with: {key: "${{ steps.setup.outputs.cache-key }}", path: "deps\n_build"}
 
 inputs:
+  cache:
+    description: Use the toolchain and dependency caches.
+    default: "true"
   lane:
     description: "newest: the repo's .tool-versions or mise.toml, and mix.lock. oldest: .tool-versions.oldest and, if present, mix.lock.oldest (the floors a library supports)."
     default: newest
@@ -76,6 +79,7 @@ runs:
       with:
         version: ${{ inputs.mise-version }}
         install_args: erlang elixir
+        cache: ${{ inputs.cache }}
 
     - name: Read the toolchain
       id: toolchain
@@ -97,6 +101,7 @@ runs:
     # the commit in the key keeps _build current, and the newest save wins the prefix restore.
     - name: Restore deps and _build
       id: cache
+      if: inputs.cache == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         key: mix-${{ steps.toolchain.outputs.image }}-erlang-${{ steps.toolchain.outputs.erlang }}-${{ steps.toolchain.outputs.erlang-build }}-elixir-${{ steps.toolchain.outputs.elixir }}-${{ env.MIX_ENV }}-${{ hashFiles('mix.lock') }}-${{ github.sha }}
