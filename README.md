@@ -14,6 +14,7 @@ per release and merges it once the repo's checks pass, so each repo's CI tests e
 | [`opencode-auth`](opencode-auth/action.yml) | exchanges the job's GitHub OIDC token for a short-lived service-account `token`; needs `id-token: write` and the service account's `client-id`; pass the output as `OPENCODE_API_KEY` to the OpenCode step |
 | [`opencode-install`](opencode-install/action.yml) | installs the pinned OpenCode V2 CLI |
 | [`opencode`](opencode/action.yml) | gates `/agent`, reconciles PR verdicts, and runs and publishes reviews and commands |
+| [`opencode-nightly`](opencode-nightly/action.yml) | proposes one improvement and opens a checked PR ready for review |
 | [`review-threads`](review-threads/action.yml) | a PR's open findings by reviewer bots, for Claude to address; [`answer`](review-threads/answer/action.yml) replies, reacts and resolves the fixed ones |
 | [`kamal-deploy`](kamal-deploy/action.yml) | Ruby and Kamal with mise, SSH with pinned host keys, `kamal deploy` |
 | [`elixir-image.yml`](.github/workflows/elixir-image.yml) | reusable: keeps the Dockerfile's hexpm/elixir image on the repo's toolchain |
@@ -51,6 +52,24 @@ App on the repository for publishing. Ignore `tmp/opencode/`, where the runner s
 Pass repo-specific prompt text in `guidance`. The shared runner limits OpenCode to read tools
 (plus file edits for commands) and publishes validated results through a separate App OIDC
 exchange. The model gets neither the App token nor the GitHub job token.
+
+## Nightly improvements
+
+Serialize runs with workflow-level concurrency. Run `select` and `infer` in one read-only
+job. Run `infer` only when `select` reports `eligible == 'true'`, passing the Claude
+subscription credential only to `infer`. Check out the trusted base in every job with
+`persist-credentials: false`.
+
+When `infer` reports `proposed == 'true'`, upload `$RUNNER_TEMP/proposal.json`. Start a
+separate verification job only when that artifact exists. Use `cache-mode: none` and no model
+credentials or OIDC. Download the proposal by artifact ID to `$RUNNER_TEMP/proposal`, then run
+`normalize`. If it returns no tree, stop. Otherwise upload `$RUNNER_TEMP/normalized/proposal.json`
+and run `verify` with the sealed tree.
+
+Run `publish` only when verification succeeded and the sealed artifact exists. Give only this
+fresh job `id-token: write`, and download the sealed artifact by ID to `$RUNNER_TEMP/normalized`.
+A matching tree identifies the files; the job dependency establishes that the checks passed.
+Inspect partial publication failures manually.
 
 ## Pull request CI
 

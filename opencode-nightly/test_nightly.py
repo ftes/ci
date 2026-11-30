@@ -1,0 +1,79 @@
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import nightly
+import run
+
+
+class NightlyTest(unittest.TestCase):
+    def test_opens_the_checked_pr_ready_for_review(self):
+        repo = "ftes/example"
+        branch = "opencode/nightly-123"
+        identity = {"base": "parent", "run": "123"}
+        pr = {"head": {"repo": {"full_name": repo}, "ref": branch, "sha": "commit"},
+              "base": {"sha": "parent", "ref": "main"}, "user": {"login": run.BOT},
+              "state": "open", "draft": False, "html_url": "https://example.test/pull/1"}
+        with (patch.object(run, "REPO", repo), patch.object(run, "api", side_effect=[[], pr]) as api,
+              patch.object(nightly, "actor_allowed"),
+              patch.object(nightly, "open_prs", return_value=[]),
+              patch.object(nightly, "remote_head", side_effect=[None, "parent", "parent", "parent", "commit"]),
+              patch.object(nightly, "stage", return_value="tree"),
+              patch.object(run, "app_token", return_value=contextlib.nullcontext("app-token")),
+              patch.object(run, "git", return_value="commit"), patch.object(run, "git_http_env"),
+              contextlib.redirect_stdout(io.StringIO())):
+            nightly.publish("main", identity, {"lib/sample.ex": "new\n"}, "tree")
+        self.assertIs(api.call_args.kwargs["payload"]["draft"], False)
+
+    def test_stage_reconstructs_the_exact_tree_using_only_tracked_regular_files(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+            run.git("init", "-q")
+            Path("lib").mkdir()
+            Path("lib/sample.ex").write_text("old\n")
+            Path("lib/link.ex").symlink_to("sample.ex")
+            run.git("add", ".")
+            run.git("-c", "user.name=Test", "-c", "user.email=test@example.test",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "base")
+            parent = run.git("rev-parse", "HEAD")
+            files = {"lib/sample.ex": "new\n"}
+            tree = nightly.stage(parent, files)
+            self.assertEqual(run.git("show", f"{tree}:lib/sample.ex"), "new")
+            self.assertEqual(Path("lib/sample.ex").read_text(), "old\n")
+            self.assertEqual(nightly.stage(parent, files), tree)
+            for path in ("lib/link.ex", "lib/new.ex"):
+                with self.assertRaisesRegex(ValueError, "existing regular tracked"):
+                    nightly.stage(parent, {path: "new\n"})
+            with self.assertRaisesRegex(ValueError, "changed lines"):
+                nightly.stage(parent, {"lib/sample.ex": "new\n" * nightly.MAX_LINES})
+
+    def test_rejects_excluded_paths_and_reserves_editing_for_the_primary(self):
+        with patch.dict(os.environ, NIGHTLY_EXCLUDE="lib/generated/*.ex"):
+            with self.assertRaisesRegex(ValueError, "proposal path"):
+                nightly.valid_files({"lib/generated/protocol.ex": "content"})
+            config = nightly.settings()
+        self.assertNotIn("permissions", config["agents"]["survey"])
+        self.assertIn(run.permission("edit", "lib/generated/*.ex", "deny"), config["agents"]["ci"]["permissions"])
+        self.assertEqual({rule["action"] for rule in config["permissions"] if rule["effect"] == "allow"},
+                         {"read", "glob", "grep"})
+
+    def test_logs_tool_metadata_only_and_returns_plain_final_text(self):
+        events = [
+            {"type": "step_start"},
+            {"type": "tool_use", "part": {"tool": "subagent", "state": {"status": "completed", "output": "private"}}},
+            {"type": "tool_use"},
+            {"type": "step_finish", "part": {"reason": "tool-calls"}},
+            {"type": "step_start"},
+            {"type": "text", "part": {"text": "No suitable edit."}},
+            {"type": "step_finish", "part": {"reason": "stop"}},
+        ]
+        with contextlib.redirect_stdout(io.StringIO()) as logs:
+            self.assertEqual(nightly.result_from_events("\n".join(map(json.dumps, events)).encode()),
+                             "No suitable edit.")
+        self.assertIn('"subagent:completed": 1', logs.getvalue())
+        self.assertIn('"other:unknown": 1', logs.getvalue())
+        self.assertNotIn("private", logs.getvalue())
