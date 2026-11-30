@@ -56,14 +56,20 @@ exchange. The model gets neither the App token nor the GitHub job token.
 ## Nightly improvements
 
 Serialize runs with workflow-level concurrency. Run `select` and `infer` in one read-only
-job, passing the Claude subscription credential only to `infer`. Check out the trusted base
-in every job with `persist-credentials: false`.
+job. Run `infer` only when `select` reports `eligible == 'true'`, passing the Claude
+subscription credential only to `infer`. Check out the trusted base in every job with
+`persist-credentials: false`.
 
-In a separate job with `cache-mode: none` and no model credentials or OIDC, run `normalize`,
-upload the sealed proposal, then run `verify` with that tree. `publish` must depend on the
-verification job succeeding. Give only the fresh publisher `id-token: write`, and download
-the sealed artifact by ID. A matching tree identifies the files; the caller's job dependency
-is what establishes that the checks passed. Inspect partial publication failures manually.
+When `infer` reports `proposed == 'true'`, upload `$RUNNER_TEMP/proposal.json`. Start a
+separate verification job only when that artifact exists. Use `cache-mode: none` and no model
+credentials or OIDC. Download the proposal by artifact ID to `$RUNNER_TEMP/proposal`, then run
+`normalize`. If it returns no tree, stop. Otherwise upload `$RUNNER_TEMP/normalized/proposal.json`
+and run `verify` with the sealed tree.
+
+Run `publish` only when verification succeeded and the sealed artifact exists. Give only this
+fresh job `id-token: write`, and download the sealed artifact by ID to `$RUNNER_TEMP/normalized`.
+A matching tree identifies the files; the job dependency establishes that the checks passed.
+Inspect partial publication failures manually.
 
 ## Pull request CI
 
