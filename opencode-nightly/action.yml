@@ -1,0 +1,57 @@
+name: OpenCode nightly improvement
+description: Propose, check, or publish one improvement using an isolated Claude Code session.
+inputs:
+  phase:
+    description: "One of select, infer, normalize, verify, publish."
+    required: true
+  prompt:
+    description: Trusted repository prompt file.
+    default: .github/prompts/nightly-improve.md
+  focus:
+    description: Trusted focus for this run.
+    default: ""
+  context-paths:
+    description: Space-separated tracked paths included in the model workspace.
+    default: AGENTS.md CONTRIBUTING.md mix.exs docs lib test
+  exclude:
+    description: Space-separated glob patterns for source and tests the model must not edit.
+    default: ""
+  sealed-tree:
+    description: Tree sealed by normalize. Required for verify and publish.
+    default: ""
+  claude-token:
+    description: Claude Code subscription credential. Required only by infer.
+    default: ""
+outputs:
+  eligible:
+    description: Whether inference may start.
+    value: ${{ steps.run.outputs.eligible }}
+  proposed:
+    description: Whether inference produced edits.
+    value: ${{ steps.run.outputs.proposed }}
+  tree:
+    description: Formatted tree, if any.
+    value: ${{ steps.run.outputs.tree }}
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned model CLIs
+      if: inputs.phase == 'infer'
+      shell: bash
+      run: | # zizmor: ignore[adhoc-packages] (pinned releases, installed before model credentials are supplied)
+        npm install --prefix "$RUNNER_TEMP/nightly-tools" --no-audit --no-fund \
+          @opencode/cli@2.4.2 @anthropic-ai/claude-code@2.1.332
+    - id: run
+      shell: bash
+      env:
+        NIGHTLY_PHASE: ${{ inputs.phase }}
+        NIGHTLY_PROMPT: ${{ inputs.prompt }}
+        NIGHTLY_FOCUS: ${{ inputs.focus }}
+        NIGHTLY_CONTEXT_PATHS: ${{ inputs.context-paths }}
+        NIGHTLY_EXCLUDE: ${{ inputs.exclude }}
+        CHECKED_TREE: ${{ inputs.sealed-tree }}
+        BASE_BRANCH: ${{ github.event.repository.default_branch }}
+        TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        GH_TOKEN: ${{ (inputs.phase == 'select' || inputs.phase == 'publish') && github.token || '' }}
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-token }}
+      run: PATH="$RUNNER_TEMP/nightly-tools/node_modules/.bin:$PATH" python3 -I -B "$GITHUB_ACTION_PATH/nightly.py"
