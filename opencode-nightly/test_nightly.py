@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -12,6 +13,98 @@ import run
 
 
 class NightlyTest(unittest.TestCase):
+    def test_only_local_open_nightlies_or_legacy_drafts_block_selection(self):
+        def pr(branch, repo="ftes/example", draft=False):
+            return {"head": {"ref": branch, "repo": {"full_name": repo}}, "draft": draft}
+        with patch.object(run, "REPO", "ftes/example"), patch.object(run, "api", return_value=[
+            pr("opencode/nightly-1", repo="other/example"), pr("claude/nightly-2"),
+        ]) as api:
+            self.assertFalse(nightly.outstanding(nightly.open_prs()))
+            for candidate in (pr("opencode/nightly-3"), pr("claude/nightly-4", draft=True)):
+                api.return_value = [candidate]
+                self.assertTrue(nightly.outstanding(nightly.open_prs()))
+
+    def test_changed_bytes_in_same_file_invalidate_summary(self):
+        identity = {"base": "parent"}
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.dict(os.environ, NIGHTLY_EDIT_PATHS="lib/*.ex", NIGHTLY_EXCLUDE=""),
+              patch.object(nightly, "original", return_value=b"old"),
+              patch.object(run, "capture", return_value=b"formatted"),
+              patch.object(nightly, "stage", return_value="tree"), patch.object(nightly, "output")):
+            directory = Path(tmp)
+            (directory / "proposal").mkdir()
+            nightly.write_proposal(directory / "proposal/proposal.json", identity, {"lib/a.ex": "raw"}, "Old note")
+            nightly.normalize(identity, directory)
+            self.assertEqual(nightly.read_proposal(directory / "normalized/proposal.json", identity),
+                             ({"lib/a.ex": "formatted"}, ""))
+
+    def test_verify_checks_the_formatted_tree_and_detects_check_time_edits(self):
+        source = Path("lib/sample.ex")
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+            run.git("init", "-q")
+            source.parent.mkdir()
+            source.write_text("before\n")
+            run.git("add", ".")
+            run.git("-c", "user.name=Test", "-c", "user.email=test@example.test",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "base")
+            parent = run.git("rev-parse", "HEAD")
+            files = {str(source): "formatted\n"}
+            tree = nightly.stage(parent, files)
+            real_run = subprocess.run
+            def invoke(args, **kwargs):
+                if args == ["mix", "check"]:
+                    self.assertEqual(source.read_text(), "formatted\n")
+                    if change_during_check:
+                        source.write_text("changed by checks\n")
+                    return subprocess.CompletedProcess(args, 0)
+                return real_run(args, **kwargs)
+            with patch.object(subprocess, "run", side_effect=invoke):
+                change_during_check = False
+                with self.assertRaisesRegex(ValueError, "sealed tree"):
+                    nightly.verify(parent, {str(source): "different\n"}, tree)
+                nightly.verify(parent, files, tree)
+                change_during_check = True
+                with self.assertRaises(subprocess.CalledProcessError):
+                    nightly.verify(parent, files, tree)
+
+    def test_stricter_role_checks_manual_runs_and_scheduled_reruns(self):
+        with (patch.dict(os.environ, NIGHTLY_MIN_ROLE="maintain", GITHUB_EVENT_NAME="schedule",
+                         GITHUB_RUN_ATTEMPT="1", TRIGGERING_ACTOR="rerunner"),
+              patch.object(run, "api", return_value={"permission": "write", "role_name": "write"}) as api):
+            nightly.actor_allowed()
+            api.assert_not_called()
+            for event in ("schedule", "workflow_dispatch"):
+                with patch.dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_RUN_ATTEMPT="2"):
+                    with self.assertRaisesRegex(ValueError, "maintain or admin"):
+                        nightly.actor_allowed()
+                    api.assert_called_with("collaborators/rerunner/permission")
+            api.return_value["role_name"] = "maintain"
+            with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch"):
+                nightly.actor_allowed()
+
+    def test_size_overrides_only_tighten_limits_and_count_utf8_bytes(self):
+        with patch.dict(os.environ, NIGHTLY_MAX_FILE_BYTES="3"):
+            self.assertEqual(nightly.byte_limit("NIGHTLY_MAX_FILE_BYTES", 10), 3)
+            with self.assertRaises(ValueError):
+                nightly.byte_limit("NIGHTLY_MAX_FILE_BYTES", 2)
+        with (patch.dict(os.environ, NIGHTLY_EDIT_PATHS="lib/*.ex", NIGHTLY_EXCLUDE=""),
+              patch.object(nightly, "MAX_FILE", 3)):
+            with self.assertRaisesRegex(ValueError, "proposal path or content"):
+                nightly.valid_files({"lib/sample.ex": "éé"})
+
+    def test_raw_artifact_cannot_supply_a_title_or_body(self):
+        identity = {"repository": "ftes/example", "run": "1", "base": "parent"}
+        proposal = identity | {"files": {"lib/sample.ex": "new\n"}, "summary": "Ask @maintainer"}
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.dict(os.environ, NIGHTLY_EDIT_PATHS="lib/*.ex", NIGHTLY_EXCLUDE="")):
+            path = Path(tmp) / "proposal.json"
+            path.write_text(json.dumps(proposal))
+            self.assertEqual(nightly.read_proposal(path, identity)[1], "")
+            for field in ("title", "body"):
+                path.write_text(json.dumps(proposal | {field: "untrusted"}))
+                with self.assertRaisesRegex(ValueError, "Expected fields"):
+                    nightly.read_proposal(path, identity)
+
     def test_summary_is_optional_and_bound_to_the_exact_final_edits(self):
         files = {"test/sample.exs": "formatted\n"}
         note = {"files": nightly.fingerprint(files), "summary": "Share the form setup."}

@@ -1,5 +1,8 @@
 name: OpenCode nightly improvement
 description: Propose, check, or publish one improvement using an isolated Claude Code session.
+# Workflow-wide environment overrides apply the same policy in every job. NIGHTLY_MIN_ROLE
+# defaults to write; maintain requires the maintain/admin repository role on manual runs and
+# scheduled reruns. NIGHTLY_MAX_{FILE,WORKSPACE,ARTIFACT}_BYTES can lower the built-in limits.
 inputs:
   phase:
     description: "One of select, infer, normalize, verify, publish."

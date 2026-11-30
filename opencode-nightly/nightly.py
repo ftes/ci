@@ -23,9 +23,17 @@ SOURCE_PATH = r"(?:[\w-]+/)*[\w-][\w.-]*"
 SOURCE = rf"(?:lib/{SOURCE_PATH}\.ex|test/{SOURCE_PATH}\.exs?)"
 BRANCH_PREFIX = "opencode/nightly-"
 COMMIT_BODY = "Nightly improvement verified with mix check."
-MAX_FILE = 1024 * 1024
-MAX_WORKSPACE = 24 * 1024 * 1024
-MAX_ARTIFACT = 2 * 1024 * 1024
+
+
+def byte_limit(name, ceiling):
+    value = int(os.environ.get(name, ceiling))
+    run.check(0 < value <= ceiling, f"{name} must be between 1 and {ceiling} bytes")
+    return value
+
+
+MAX_FILE = byte_limit("NIGHTLY_MAX_FILE_BYTES", 1024 * 1024)
+MAX_WORKSPACE = byte_limit("NIGHTLY_MAX_WORKSPACE_BYTES", 24 * 1024 * 1024)
+MAX_ARTIFACT = byte_limit("NIGHTLY_MAX_ARTIFACT_BYTES", 2 * 1024 * 1024)
 MAX_FILES = 10
 MAX_LINES = 400
 SUMMARY_LIMIT = 1200
@@ -37,11 +45,17 @@ def output(key, value):
 
 
 def actor_allowed():
+    minimum = os.environ.get("NIGHTLY_MIN_ROLE", "write")
+    run.check(minimum in ("write", "maintain"), "Expected write or maintain as the minimum nightly role")
     if os.environ["GITHUB_EVENT_NAME"] == "schedule" and os.environ["GITHUB_RUN_ATTEMPT"] == "1":
         return
     actor = os.environ["TRIGGERING_ACTOR"]
     permission = run.api(f"collaborators/{quote(actor, safe='')}/permission")
-    run.check(permission["permission"] in ("write", "maintain", "admin"), "Nightlies require a maintainer")
+    if minimum == "maintain":
+        # GitHub reports the base permission "write" for the built-in maintain role.
+        run.check(permission["role_name"] in ("maintain", "admin"), "Nightlies require maintain or admin")
+    else:
+        run.check(permission["permission"] in ("write", "maintain", "admin"), "Nightlies require write access")
 
 
 def remote_head(branch):
@@ -272,6 +286,7 @@ def infer(identity, directory):
                 "command": ["/usr/bin/env", "-i", "PATH=/usr/bin:/bin", f"HOME={state}",
                             f"NIGHTLY_EDIT_PATHS={os.environ['NIGHTLY_EDIT_PATHS']}",
                             f"NIGHTLY_EXCLUDE={os.environ['NIGHTLY_EXCLUDE']}",
+                            f"NIGHTLY_MAX_FILE_BYTES={MAX_FILE}",
                             str(python), "-I", "-B", str(server), str(workspace), str(state)],
                 "timeout": {"execution": 180000},
             }}}
@@ -300,7 +315,7 @@ def infer(identity, directory):
 
 def valid_files(files):
     run.check(type(files) is dict and 0 < len(files) <= MAX_FILES, "Unexpected number of changed files")
-    run.check(all(editable(path) and type(content) is str and "\0" not in content
+    run.check(all(editable(path) and type(content) is str and "\0" not in content and len(content.encode()) <= MAX_FILE
                   for path, content in files.items()), "Unexpected proposal path or content")
     return files
 
@@ -434,7 +449,7 @@ def main():
     phase = os.environ["NIGHTLY_PHASE"]
     if phase in ("infer", "normalize", "verify"):
         run.check(not any(os.environ.get(key) for key in ("GH_TOKEN", "GITHUB_TOKEN", "OPENCODE_API_KEY",
-                                                         "ACTIONS_ID_TOKEN_REQUEST_TOKEN")),
+                                                         "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL")),
                   "Inference and verification must not have GitHub or App credentials")
     if phase != "infer":
         run.check(not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), "Model credentials belong only to inference")
