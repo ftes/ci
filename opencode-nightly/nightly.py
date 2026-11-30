@@ -18,7 +18,8 @@ import run
 
 MODEL = "claude-opus-5-5"
 STEP_LIMIT = 150
-SOURCE = r"(?:lib/[\w/-]+\.ex|test/[\w/-]+\.exs?)"
+SOURCE_PATH = r"(?:[\w-]+/)*[\w-][\w.-]*"
+SOURCE = rf"(?:lib/{SOURCE_PATH}\.ex|test/{SOURCE_PATH}\.exs?)"
 BRANCH_PREFIX = "opencode/nightly-"
 COMMIT_BODY = "Nightly improvement verified with mix check."
 MAX_FILE = 1024 * 1024

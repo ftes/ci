@@ -86,6 +86,13 @@ class NightlyTest(unittest.TestCase):
         self.assertEqual({rule["action"] for rule in config["permissions"] if rule["effect"] == "allow"},
                          {"read", "glob", "grep"})
 
+    def test_nested_mix_task_filenames_are_eligible_without_allowing_traversal(self):
+        with patch.dict(os.environ, NIGHTLY_EDIT_PATHS="lib/mix/*.ex test/mix/*.exs", NIGHTLY_EXCLUDE=""):
+            self.assertTrue(nightly.editable("lib/mix/tasks/playwright.cli.ex"))
+            self.assertTrue(nightly.editable("test/mix/tasks/playwright.install_test.exs"))
+            self.assertFalse(nightly.editable("lib/mix/../outside.ex"))
+            self.assertFalse(nightly.editable("lib/mix/tasks/.hidden.ex"))
+
     def test_logs_tool_metadata_only_and_returns_plain_final_text(self):
         events = [
             {"type": "step_start"},
