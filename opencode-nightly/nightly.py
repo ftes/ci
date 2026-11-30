@@ -327,14 +327,14 @@ def publish(base, identity, files, tree):
         run.check(remote_head(base) == parent and remote_head(branch) == sha,
                   "The base or proposal branch moved; inspect the publication branch")
         pr = run.api("pulls", token=token, payload={
-            "head": branch, "base": base, "title": title, "draft": True,
+            "head": branch, "base": base, "title": title, "draft": False,
             "body": f"{COMMIT_BODY} Review the diff before merging.",
         })
-        run.check(run.local_pr(pr) and pr["user"]["login"] == run.BOT and pr["state"] == "open" and pr["draft"]
+        run.check(run.local_pr(pr) and pr["user"]["login"] == run.BOT and pr["state"] == "open" and not pr["draft"]
                   and pr["head"]["ref"] == branch and pr["head"]["sha"] == sha and pr["base"]["ref"] == base,
-                  "The draft does not match the checked proposal")
+                  "The PR does not match the checked proposal")
         run.check(pr["base"]["sha"] == parent, f"Base raced publication; inspect {pr['html_url']}")
-    print(f"Draft opened: {pr['html_url']}")
+    print(f"PR opened for review: {pr['html_url']}")
 
 
 def main():

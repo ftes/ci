@@ -12,6 +12,24 @@ import run
 
 
 class NightlyTest(unittest.TestCase):
+    def test_opens_the_checked_pr_ready_for_review(self):
+        repo = "ftes/example"
+        branch = "opencode/nightly-123"
+        identity = {"base": "parent", "run": "123"}
+        pr = {"head": {"repo": {"full_name": repo}, "ref": branch, "sha": "commit"},
+              "base": {"sha": "parent", "ref": "main"}, "user": {"login": run.BOT},
+              "state": "open", "draft": False, "html_url": "https://example.test/pull/1"}
+        with (patch.object(run, "REPO", repo), patch.object(run, "api", side_effect=[[], pr]) as api,
+              patch.object(nightly, "actor_allowed"),
+              patch.object(nightly, "open_prs", return_value=[]),
+              patch.object(nightly, "remote_head", side_effect=[None, "parent", "parent", "parent", "commit"]),
+              patch.object(nightly, "stage", return_value="tree"),
+              patch.object(run, "app_token", return_value=contextlib.nullcontext("app-token")),
+              patch.object(run, "git", return_value="commit"), patch.object(run, "git_http_env"),
+              contextlib.redirect_stdout(io.StringIO())):
+            nightly.publish("main", identity, {"lib/sample.ex": "new\n"}, "tree")
+        self.assertIs(api.call_args.kwargs["payload"]["draft"], False)
+
     def test_stage_reconstructs_the_exact_tree_using_only_tracked_regular_files(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             run.git("init", "-q")
