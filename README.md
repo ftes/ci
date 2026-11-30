@@ -14,6 +14,7 @@ per release and merges it once the repo's checks pass, so each repo's CI tests e
 | [`opencode-auth`](opencode-auth/action.yml) | exchanges the job's GitHub OIDC token for a short-lived service-account `token`; needs `id-token: write` and the service account's `client-id`; pass the output as `OPENCODE_API_KEY` to the OpenCode step |
 | [`opencode-install`](opencode-install/action.yml) | installs the pinned OpenCode V2 CLI |
 | [`opencode`](opencode/action.yml) | gates `/agent`, reconciles PR verdicts, and runs and publishes reviews and commands |
+| [`opencode-nightly`](opencode-nightly/action.yml) | proposes one improvement and opens a checked PR ready for review |
 | [`review-threads`](review-threads/action.yml) | a PR's open findings by reviewer bots, for Claude to address; [`answer`](review-threads/answer/action.yml) replies, reacts and resolves the fixed ones |
 | [`kamal-deploy`](kamal-deploy/action.yml) | Ruby and Kamal with mise, SSH with pinned host keys, `kamal deploy` |
 | [`elixir-image.yml`](.github/workflows/elixir-image.yml) | reusable: keeps the Dockerfile's hexpm/elixir image on the repo's toolchain |
@@ -51,6 +52,18 @@ App on the repository for publishing. Ignore `tmp/opencode/`, where the runner s
 Pass repo-specific prompt text in `guidance`. The shared runner limits OpenCode to read tools
 (plus file edits for commands) and publishes validated results through a separate App OIDC
 exchange. The model gets neither the App token nor the GitHub job token.
+
+## Nightly improvements
+
+Serialize runs with workflow-level concurrency. Run `select` and `infer` in one read-only
+job, passing the Claude subscription credential only to `infer`. Check out the trusted base
+in every job with `persist-credentials: false`.
+
+In a separate job with `cache-mode: none` and no model credentials or OIDC, run `normalize`,
+upload the sealed proposal, then run `verify` with that tree. `publish` must depend on the
+verification job succeeding. Give only the fresh publisher `id-token: write`, and download
+the sealed artifact by ID. A matching tree identifies the files; the caller's job dependency
+is what establishes that the checks passed. Inspect partial publication failures manually.
 
 ## Pull request CI
 
