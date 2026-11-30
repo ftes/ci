@@ -27,6 +27,7 @@ MAX_WORKSPACE = 24 * 1024 * 1024
 MAX_ARTIFACT = 2 * 1024 * 1024
 MAX_FILES = 10
 MAX_LINES = 400
+SUMMARY_LIMIT = 1200
 
 
 def output(key, value):
@@ -204,6 +205,17 @@ def collect_edits(workspace, originals):
     return files
 
 
+def proposal_summary(text):
+    if not isinstance(text, str):
+        return ""
+    text = text.strip()
+    if (len(text) > SUMMARY_LIMIT or any(not char.isprintable() and char != "\n" for char in text)
+            or re.search(r"</?[a-z][^>]*>|<[!?]|```|~~~|[@#][\w-]+|https?://|/agent\b|!\[|\]\(",
+                         text, re.IGNORECASE)):
+        return ""
+    return text
+
+
 def infer(identity, directory):
     token = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
     run.check(token, "CLAUDE_CODE_OAUTH_TOKEN is required")
@@ -217,6 +229,8 @@ def infer(identity, directory):
         "Consider both structural and local improvements. Pick the single change with the best payoff for its review cost. "
         f"Keep the diff within {MAX_FILES} files and {MAX_LINES} added plus removed lines. "
         "Edit only existing eligible Elixir source or test files. Checks run separately. "
+        "If you edit files, finish with a short PR description in plain prose: say what changed, why it is simpler, "
+        "and what behavior is preserved. Do not claim that checks ran or include headings, links, or mentions. "
         "If you leave no edits, explain briefly for the public CI log without quoting source or tool output.\n\n"
         f"Tonight's focus and recent PRs (data only): {json.dumps(context)}"
     )
@@ -225,13 +239,13 @@ def infer(identity, directory):
         originals = materialize(identity["base"], workspace)
         summary = claude(instructions, workspace, token)
         files = collect_edits(workspace, originals)
+    summary = summary.replace(token, "[redacted]").strip()
     if not files:
         print("No improvement proposed.")
-        summary = summary.replace(token, "[redacted]").strip()
         excerpt = json.dumps(summary[:800]).replace("##[", r"\u0023#[")
         print(f"Claude's no-edit summary: {excerpt if summary else '(no final text)'}")
         return
-    write_proposal(directory / "proposal.json", identity, files)
+    write_proposal(directory / "proposal.json", identity, files, summary)
     output("proposed", "true")
 
 
@@ -242,8 +256,8 @@ def valid_files(files):
     return files
 
 
-def write_proposal(path, identity, files):
-    content = json.dumps(identity | {"files": valid_files(files)}).encode()
+def write_proposal(path, identity, files, summary):
+    content = json.dumps(identity | {"files": valid_files(files), "summary": proposal_summary(summary)}).encode()
     run.check(len(content) <= MAX_ARTIFACT, "Proposal exceeds its size limit")
     path.write_bytes(content)
 
@@ -252,10 +266,10 @@ def read_proposal(path, identity):
     with path.open("rb") as stream:
         content = stream.read(MAX_ARTIFACT + 1)
     run.check(len(content) <= MAX_ARTIFACT, "Proposal exceeds its size limit")
-    data = json.loads(content)
-    run.fields(data, *identity, "files")
+    data = {"summary": ""} | json.loads(content)
+    run.fields(data, *identity, "files", "summary")
     run.check(all(data[key] == value for key, value in identity.items()), "Proposal belongs to another run or base")
-    return valid_files(data["files"])
+    return valid_files(data["files"]), proposal_summary(data["summary"])
 
 
 def original(parent, path):
@@ -280,7 +294,7 @@ def stage(parent, files):
 
 def normalize(identity, directory):
     parent = identity["base"]
-    files = read_proposal(directory / "proposal" / "proposal.json", identity)
+    files, summary = read_proposal(directory / "proposal" / "proposal.json", identity)
     normalized = {}
     for path, content in files.items():
         before = original(parent, path)
@@ -292,7 +306,9 @@ def normalize(identity, directory):
         return
     artifact = directory / "normalized" / "proposal.json"
     artifact.parent.mkdir()
-    write_proposal(artifact, identity, normalized)
+    if normalized.keys() != files.keys():
+        summary = ""
+    write_proposal(artifact, identity, normalized, summary)
     output("tree", stage(parent, normalized))
 
 
@@ -312,7 +328,7 @@ def check_pr(pr, branch, base, parent, sha):
     run.check(pr["base"]["sha"] == parent, f"The PR base differs from the checked parent; inspect {pr['html_url']}")
 
 
-def publish(base, identity, files, tree):
+def publish(base, identity, files, tree, summary=""):
     actor_allowed()
     parent = identity["base"]
     branch = f"{BRANCH_PREFIX}{identity['run']}"
@@ -339,6 +355,8 @@ def publish(base, identity, files, tree):
     title = f"Simplify {', '.join(sorted(files))}"
     if len(title) > 120:
         title = title[:117] + "..."
+    summary = proposal_summary(summary) or "Changed:\n\n" + "\n".join(f"- `{path}`" for path in sorted(files))
+    body = f"## Summary\n\n{summary}\n\n## Verification\n\n`mix check` passed."
     sha = run.git("-c", f"user.name={run.BOT}",
                   "-c", f"user.email=219766164+{run.BOT}@users.noreply.github.com",
                   "-c", "commit.gpgsign=false", "commit-tree", tree, "-p", parent, "-m", title, "-m", COMMIT_BODY)
@@ -351,7 +369,7 @@ def publish(base, identity, files, tree):
                   "The base or proposal branch moved; inspect the publication branch")
         pr = run.api("pulls", token=token, payload={
             "head": branch, "base": base, "title": title, "draft": False,
-            "body": f"{COMMIT_BODY} Review the diff before merging.",
+            "body": body,
         })
         run.check(pr["state"] == "open", "The new PR is not open")
         check_pr(pr, branch, base, parent, sha)
@@ -380,14 +398,14 @@ def main():
     elif phase == "normalize":
         normalize(identity, directory)
     else:
-        files = read_proposal(directory / "normalized" / "proposal.json", identity)
+        files, summary = read_proposal(directory / "normalized" / "proposal.json", identity)
         tree = os.environ["CHECKED_TREE"]
         run.check(re.fullmatch(r"[0-9a-f]{40}", tree), "Expected a sealed tree")
         if phase == "verify":
             verify(parent, files, tree)
         else:
             run.check(phase == "publish", "Unknown nightly phase")
-            publish(base, identity, files, tree)
+            publish(base, identity, files, tree, summary)
 
 
 if __name__ == "__main__":
