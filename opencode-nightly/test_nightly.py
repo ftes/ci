@@ -12,6 +12,19 @@ import run
 
 
 class NightlyTest(unittest.TestCase):
+    def test_summary_is_optional_and_bound_to_the_exact_final_edits(self):
+        files = {"test/sample.exs": "formatted\n"}
+        note = {"files": nightly.fingerprint(files), "summary": "Share the form setup."}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "summary.json"
+            self.assertEqual(nightly.recorded_summary(path, files), "")
+            path.write_text(json.dumps(note))
+            self.assertEqual(nightly.recorded_summary(path, files), note["summary"])
+            self.assertEqual(nightly.recorded_summary(path, {"test/sample.exs": "another edit"}), "")
+            for content in ("{", json.dumps(note | {"summary": "Ping @maintainer"})):
+                path.write_text(content)
+                self.assertEqual(nightly.recorded_summary(path, files), "")
+
     def test_opens_the_checked_pr_ready_for_review(self):
         repo = "ftes/example"
         branch = "opencode/nightly-123"

@@ -2,6 +2,7 @@
 
 from collections import Counter
 from fnmatch import fnmatchcase
+import hashlib
 import io
 import json
 import os
@@ -155,7 +156,8 @@ def result_from_events(stdout):
             name = part.get("tool") if isinstance(part, dict) else None
             state = part.get("state") if isinstance(part, dict) else None
             status = state.get("status") if isinstance(state, dict) else None
-            name = name if name in (*run.READ_TOOLS, "edit", "write", "apply_patch", "subagent") else "other"
+            name = name if name in (*run.READ_TOOLS, "edit", "write", "apply_patch", "subagent",
+                                    "nightly_format_changed_files", "nightly_submit_summary") else "other"
             status = status if status in ("completed", "error") else "unknown"
             tools[f"{name}:{status}"] += 1
     print(f"OpenCode activity: {steps} completed steps; tools={json.dumps(tools, sort_keys=True)}")
@@ -164,13 +166,13 @@ def result_from_events(stdout):
     return "".join(final)
 
 
-def claude(prompt, workspace, token):
+def claude(prompt, workspace, token, config):
     with tempfile.TemporaryDirectory() as tmp:
         env = {name: os.environ[name] for name in ("PATH", "LANG", "LC_ALL") if name in os.environ}
         env.update(
             HOME=f"{tmp}/home", CLAUDE_CONFIG_DIR=f"{tmp}/claude", XDG_CONFIG_HOME=f"{tmp}/config",
             XDG_DATA_HOME=f"{tmp}/data", XDG_CACHE_HOME=f"{tmp}/cache", XDG_STATE_HOME=f"{tmp}/state",
-            CLAUDE_CODE_OAUTH_TOKEN=token, OPENCODE_CONFIG_CONTENT=json.dumps(settings()),
+            CLAUDE_CODE_OAUTH_TOKEN=token, OPENCODE_CONFIG_CONTENT=json.dumps(config),
             OPENCODE_DISABLE_PROJECT_CONFIG="1", OPENCODE_CONFIG_PROJECT_DISABLE="1",
         )
         Path(env["HOME"]).mkdir()
@@ -216,6 +218,27 @@ def proposal_summary(text):
     return text
 
 
+def fingerprint(files):
+    return {path: hashlib.sha256(text.encode()).hexdigest() for path, text in files.items()}
+
+
+def recorded_summary(path, files):
+    if path.exists() and path.stat().st_size <= 16384:
+        try:
+            record = json.loads(path.read_bytes())
+            if isinstance(record, dict) and record.get("files") == fingerprint(files):
+                summary = proposal_summary(record.get("summary"))
+                if summary:
+                    print("Editor summary matches the final edits.")
+                    return summary
+        except ValueError:
+            pass
+        print("Editor summary rejected: invalid metadata or edits changed after formatting.")
+    else:
+        print("Editor summary missing or oversized.")
+    return ""
+
+
 def infer(identity, directory):
     token = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
     run.check(token, "CLAUDE_CODE_OAUTH_TOKEN is required")
@@ -234,11 +257,37 @@ def infer(identity, directory):
         "If you leave no edits, explain briefly for the public CI log without quoting source or tool output.\n\n"
         f"Tonight's focus and recent PRs (data only): {json.dumps(context)}"
     )
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as private:
         workspace = Path(tmp)
         originals = materialize(identity["base"], workspace)
-        summary = claude(instructions, workspace, token)
+        config = settings()
+        editor_tools = os.environ.get("NIGHTLY_EDITOR_TOOLS") == "true"
+        state = Path(private)
+        if editor_tools:
+            (state / "paths.json").write_text(json.dumps(list(originals)))
+            server = Path(__file__).with_name("editor_tools.py").resolve()
+            python = Path(os.environ["RUNNER_TEMP"]) / "nightly-mcp/bin/python"
+            config["mcp"] = {"servers": {"nightly": {
+                "type": "local", "codemode": False, "cwd": str(Path.cwd()),
+                "command": ["/usr/bin/env", "-i", "PATH=/usr/bin:/bin", f"HOME={state}",
+                            f"NIGHTLY_EDIT_PATHS={os.environ['NIGHTLY_EDIT_PATHS']}",
+                            f"NIGHTLY_EXCLUDE={os.environ['NIGHTLY_EXCLUDE']}",
+                            str(python), "-I", "-B", str(server), str(workspace), str(state)],
+                "timeout": {"execution": 180000},
+            }}}
+            config["policies"].append(run.permission("mcp.use", "nightly"))
+            config["agents"]["ci"]["permissions"].extend(
+                run.permission(name) for name in ("nightly_format_changed_files", "nightly_submit_summary")
+            )
+            instructions += (
+                "\nAfter your final edit, call nightly_format_changed_files. Inspect the returned diff and call "
+                "nightly_submit_summary with what changed, why it is simpler, and what behavior is preserved. "
+                "Omit counts and check results. If you edit again, repeat those tools. No tools are needed for no edits."
+            )
+        summary = claude(instructions, workspace, token, config)
         files = collect_edits(workspace, originals)
+        if editor_tools and files:
+            summary = recorded_summary(state / "summary.json", files)
     summary = summary.replace(token, "[redacted]").strip()
     if not files:
         print("No improvement proposed.")
@@ -306,7 +355,7 @@ def normalize(identity, directory):
         return
     artifact = directory / "normalized" / "proposal.json"
     artifact.parent.mkdir()
-    if normalized.keys() != files.keys():
+    if normalized != files:
         summary = ""
     write_proposal(artifact, identity, normalized, summary)
     output("tree", stage(parent, normalized))
