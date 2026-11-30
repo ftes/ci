@@ -13,6 +13,9 @@ inputs:
   context-paths:
     description: Space-separated tracked paths included in the model workspace.
     default: AGENTS.md CONTRIBUTING.md mix.exs docs lib test
+  edit-paths:
+    description: Space-separated glob patterns for eligible Elixir source and tests.
+    default: "lib/*.ex test/*.ex test/*.exs"
   exclude:
     description: Space-separated glob patterns for source and tests the model must not edit.
     default: ""
@@ -48,6 +51,7 @@ runs:
         NIGHTLY_PROMPT: ${{ inputs.prompt }}
         NIGHTLY_FOCUS: ${{ inputs.focus }}
         NIGHTLY_CONTEXT_PATHS: ${{ inputs.context-paths }}
+        NIGHTLY_EDIT_PATHS: ${{ inputs.edit-paths }}
         NIGHTLY_EXCLUDE: ${{ inputs.exclude }}
         CHECKED_TREE: ${{ inputs.sealed-tree }}
         BASE_BRANCH: ${{ github.event.repository.default_branch }}

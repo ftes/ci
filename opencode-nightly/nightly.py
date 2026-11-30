@@ -18,8 +18,8 @@ import run
 
 MODEL = "claude-opus-5-5"
 STEP_LIMIT = 150
-EDIT_GLOBS = ("lib/*.ex", "test/*.ex", "test/*.exs")
-SOURCE = r"(?:lib/[\w/-]+\.ex|test/[\w/-]+\.exs?)"
+SOURCE_PATH = r"(?:[\w-]+/)*[\w-][\w.-]*"
+SOURCE = rf"(?:lib/{SOURCE_PATH}\.ex|test/{SOURCE_PATH}\.exs?)"
 BRANCH_PREFIX = "opencode/nightly-"
 COMMIT_BODY = "Nightly improvement verified with mix check."
 MAX_FILE = 1024 * 1024
@@ -78,8 +78,14 @@ def exclusions():
     return os.environ["NIGHTLY_EXCLUDE"].split()
 
 
+def edit_paths():
+    return os.environ["NIGHTLY_EDIT_PATHS"].split()
+
+
 def editable(path):
-    return re.fullmatch(SOURCE, path, re.ASCII) and not any(fnmatchcase(path, pattern) for pattern in exclusions())
+    return (re.fullmatch(SOURCE, path, re.ASCII)
+            and any(fnmatchcase(path, pattern) for pattern in edit_paths())
+            and not any(fnmatchcase(path, pattern) for pattern in exclusions()))
 
 
 def materialize(parent, workspace):
@@ -113,7 +119,7 @@ def settings():
     config["permissions"].append(run.permission("external_directory", effect="deny"))
     config["policies"].append(run.permission("tool.use", "shell:*", "deny"))
     config["agents"]["ci"].update(steps=STEP_LIMIT, permissions=[
-        *(run.permission("edit", path) for path in EDIT_GLOBS),
+        *(run.permission("edit", path) for path in edit_paths()),
         *(run.permission("edit", pattern, "deny") for pattern in exclusions()),
         run.permission("subagent", "survey"),
     ])
@@ -299,14 +305,31 @@ def verify(parent, files, tree):
     run.check(run.git("write-tree") == tree, "Verification changed the checked tree")
 
 
+def check_pr(pr, branch, base, parent, sha):
+    run.check(run.local_pr(pr) and pr["user"]["login"] == run.BOT and not pr["draft"]
+              and pr["head"]["ref"] == branch and pr["head"]["sha"] == sha and pr["base"]["ref"] == base,
+              "The PR does not match the checked proposal")
+    run.check(pr["base"]["sha"] == parent, f"The PR base differs from the checked parent; inspect {pr['html_url']}")
+
+
 def publish(base, identity, files, tree):
     actor_allowed()
     parent = identity["base"]
     branch = f"{BRANCH_PREFIX}{identity['run']}"
     ref = f"refs/heads/{branch}"
     head = quote(f"{run.REPO.split('/')[0]}:{branch}", safe="")
-    if run.api(f"pulls?state=all&head={head}"):
-        print("This run already opened a PR.")
+    existing = run.api(f"pulls?state=all&head={head}")
+    if existing:
+        run.check(len(existing) == 1, "Multiple PRs match this run; inspect before retrying")
+        pr = existing[0]
+        sha = pr["head"]["sha"]
+        run.check(re.fullmatch(r"[0-9a-f]{40}", sha), "Invalid PR head")
+        check_pr(pr, branch, base, parent, sha)
+        run.check(stage(parent, files) == tree, "The proposal does not match the checked tree")
+        commit = run.api(f"git/commits/{sha}")
+        run.check(commit["tree"]["sha"] == tree and [item["sha"] for item in commit["parents"]] == [parent],
+                  f"The existing PR does not contain the checked commit; inspect {pr['html_url']}")
+        print(f"This run already opened the checked PR: {pr['html_url']}")
         return
     run.check(remote_head(branch) is None, "Publication branch exists without a PR; inspect it before retrying")
     if outstanding(open_prs()):
@@ -330,10 +353,8 @@ def publish(base, identity, files, tree):
             "head": branch, "base": base, "title": title, "draft": False,
             "body": f"{COMMIT_BODY} Review the diff before merging.",
         })
-        run.check(run.local_pr(pr) and pr["user"]["login"] == run.BOT and pr["state"] == "open" and not pr["draft"]
-                  and pr["head"]["ref"] == branch and pr["head"]["sha"] == sha and pr["base"]["ref"] == base,
-                  "The PR does not match the checked proposal")
-        run.check(pr["base"]["sha"] == parent, f"Base raced publication; inspect {pr['html_url']}")
+        run.check(pr["state"] == "open", "The new PR is not open")
+        check_pr(pr, branch, base, parent, sha)
     print(f"PR opened for review: {pr['html_url']}")
 
 
