@@ -25,6 +25,9 @@ inputs:
   claude-token:
     description: Claude Code subscription credential. Required only by infer.
     default: ""
+  editor-tools:
+    description: Enable in-session formatting with the caller's trusted nightly-formatter Docker image.
+    default: "false"
 outputs:
   eligible:
     description: Whether inference may start.
@@ -44,10 +47,17 @@ runs:
       run: | # zizmor: ignore[adhoc-packages] (pinned releases, installed before model credentials are supplied)
         npm install --prefix "$RUNNER_TEMP/nightly-tools" --no-audit --no-fund \
           @opencode/cli@2.4.2 @anthropic-ai/claude-code@2.1.332
+    - name: Install the editor tool server
+      if: inputs.phase == 'infer' && inputs.editor-tools == 'true'
+      shell: bash
+      run: | # zizmor: ignore[adhoc-packages] (installed before model authentication)
+        python3 -m venv "$RUNNER_TEMP/nightly-mcp"
+        "$RUNNER_TEMP/nightly-mcp/bin/pip" install --disable-pip-version-check mcp==1.26.0
     - id: run
       shell: bash
       env:
         NIGHTLY_PHASE: ${{ inputs.phase }}
+        NIGHTLY_EDITOR_TOOLS: ${{ inputs.editor-tools }}
         NIGHTLY_PROMPT: ${{ inputs.prompt }}
         NIGHTLY_FOCUS: ${{ inputs.focus }}
         NIGHTLY_CONTEXT_PATHS: ${{ inputs.context-paths }}
