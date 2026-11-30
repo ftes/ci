@@ -9,9 +9,22 @@ from unittest.mock import patch
 
 import nightly
 import run
+from describe import FIELDS, summary_from_events
 
 
 class NightlyTest(unittest.TestCase):
+    def test_only_structured_tool_output_becomes_pr_prose(self):
+        answer = dict(zip(FIELDS, ("Extract the form helper.", "Remove repeated setup.", "Keep assertions local.")))
+        call = {"tool": "llm", "status": "completed", "input": {"schema": True}}
+        state = {"status": "completed", "metadata": {"metadata": {"toolCalls": [call]}}}
+        event = {"type": "tool_use", "part": {"tool": "execute", "state": state}}
+        state["output"] = json.dumps(answer)
+        self.assertEqual(summary_from_events(json.dumps(event), "secret"), " ".join(answer.values()))
+        for unsafe in ("Fixes #123", "leak secret", "foo\nother-output=1", "<!--hidden-->"):
+            state["output"] = json.dumps(answer | {"why": unsafe})
+            self.assertEqual(summary_from_events(json.dumps(event), "secret"), "")
+        self.assertEqual(summary_from_events(json.dumps({"type": "text", "part": answer}), "secret"), "")
+
     def test_opens_the_checked_pr_ready_for_review(self):
         repo = "ftes/example"
         branch = "opencode/nightly-123"

@@ -2,7 +2,7 @@ name: OpenCode nightly improvement
 description: Propose, check, or publish one improvement using an isolated Claude Code session.
 inputs:
   phase:
-    description: "One of select, infer, normalize, verify, publish."
+    description: "One of select, infer, normalize, verify, describe, publish."
     required: true
   prompt:
     description: Trusted repository prompt file.
@@ -23,9 +23,18 @@ inputs:
     description: Tree sealed by normalize. Required for verify and publish.
     default: ""
   claude-token:
-    description: Claude Code subscription credential. Required only by infer.
+    description: Claude Code subscription credential for infer or describe.
+    default: ""
+  checked-summary:
+    description: Optional PR prose from describe, for publish.
     default: ""
 outputs:
+  needs-description:
+    description: Whether the sealed proposal lacks usable prose from the editing session.
+    value: ${{ steps.run.outputs.needs-description }}
+  summary:
+    description: Validated single-line description of the sealed diff, if available.
+    value: ${{ steps.run.outputs.summary }}
   eligible:
     description: Whether inference may start.
     value: ${{ steps.run.outputs.eligible }}
@@ -39,11 +48,13 @@ runs:
   using: composite
   steps:
     - name: Install the pinned model CLIs
-      if: inputs.phase == 'infer'
+      if: inputs.phase == 'infer' || inputs.phase == 'describe'
       shell: bash
+      env:
+        CLI_VERSION: ${{ inputs.phase == 'describe' && '2.4.3' || '2.4.2' }}
       run: | # zizmor: ignore[adhoc-packages] (pinned releases, installed before model credentials are supplied)
         npm install --prefix "$RUNNER_TEMP/nightly-tools" --no-audit --no-fund \
-          @opencode/cli@2.4.2 @anthropic-ai/claude-code@2.1.332
+          "@opencode/cli@$CLI_VERSION" @anthropic-ai/claude-code@2.1.332
     - id: run
       shell: bash
       env:
@@ -54,6 +65,7 @@ runs:
         NIGHTLY_EDIT_PATHS: ${{ inputs.edit-paths }}
         NIGHTLY_EXCLUDE: ${{ inputs.exclude }}
         CHECKED_TREE: ${{ inputs.sealed-tree }}
+        CHECKED_SUMMARY: ${{ inputs.checked-summary }}
         BASE_BRANCH: ${{ github.event.repository.default_branch }}
         TRIGGERING_ACTOR: ${{ github.triggering_actor }}
         GH_TOKEN: ${{ (inputs.phase == 'select' || inputs.phase == 'publish') && github.token || '' }}

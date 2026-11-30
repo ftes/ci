@@ -164,23 +164,31 @@ def result_from_events(stdout):
     return "".join(final)
 
 
-def claude(prompt, workspace, token):
+def claude_run(prompt, workspace, token, config, *, flags=None, timeout=None):
     with tempfile.TemporaryDirectory() as tmp:
         env = {name: os.environ[name] for name in ("PATH", "LANG", "LC_ALL") if name in os.environ}
         env.update(
             HOME=f"{tmp}/home", CLAUDE_CONFIG_DIR=f"{tmp}/claude", XDG_CONFIG_HOME=f"{tmp}/config",
             XDG_DATA_HOME=f"{tmp}/data", XDG_CACHE_HOME=f"{tmp}/cache", XDG_STATE_HOME=f"{tmp}/state",
-            CLAUDE_CODE_OAUTH_TOKEN=token, OPENCODE_CONFIG_CONTENT=json.dumps(settings()),
+            CLAUDE_CODE_OAUTH_TOKEN=token, OPENCODE_CONFIG_CONTENT=json.dumps(config),
             OPENCODE_DISABLE_PROJECT_CONFIG="1", OPENCODE_CONFIG_PROJECT_DISABLE="1",
         )
+        if flags:
+            env["OPENCODE_FLAGS"] = flags
         Path(env["HOME"]).mkdir()
         opencode = ["opencode", "--standalone"]
         subprocess.run([*opencode, "auth", "login", "claude-agent", "--method", "claude-login"],
-                       cwd=tmp, env=env, input=b"", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        result = subprocess.run(
+                       cwd=tmp, env=env, input=b"", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       check=True, timeout=timeout)
+        return subprocess.run(
             [*opencode, "run", "--archived", "--format", "json", "--agent", "ci", "--model", f"claude-agent/{MODEL}"],
             cwd=workspace, env=env, input=prompt.encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=timeout,
         )
+
+
+def claude(prompt, workspace, token):
+    result = claude_run(prompt, workspace, token, settings())
     if not result.stdout:
         result.check_returncode()
     summary = result_from_events(result.stdout)
@@ -246,6 +254,8 @@ def infer(identity, directory):
         print(f"Claude's no-edit summary: {excerpt if summary else '(no final text)'}")
         return
     write_proposal(directory / "proposal.json", identity, files, summary)
+    if not proposal_summary(summary):
+        print("Editing rationale:", "rejected" if summary else "empty")
     output("proposed", "true")
 
 
@@ -306,9 +316,11 @@ def normalize(identity, directory):
         return
     artifact = directory / "normalized" / "proposal.json"
     artifact.parent.mkdir()
-    if normalized.keys() != files.keys():
+    if normalized != files and summary:
+        (artifact.parent / "editing-note.txt").write_text(summary)
         summary = ""
     write_proposal(artifact, identity, normalized, summary)
+    output("needs-description", "false" if summary else "true")
     output("tree", stage(parent, normalized))
 
 
@@ -383,11 +395,11 @@ def main():
               and re.fullmatch(r"[0-9]+", run_id) and run.git("rev-parse", "HEAD") == parent,
               "Unexpected nightly event or checkout")
     phase = os.environ["NIGHTLY_PHASE"]
-    if phase in ("infer", "normalize", "verify"):
+    if phase in ("infer", "normalize", "verify", "describe"):
         run.check(not any(os.environ.get(key) for key in ("GH_TOKEN", "GITHUB_TOKEN", "OPENCODE_API_KEY",
                                                          "ACTIONS_ID_TOKEN_REQUEST_TOKEN")),
                   "Inference and verification must not have GitHub or App credentials")
-    if phase != "infer":
+    if phase not in ("infer", "describe"):
         run.check(not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), "Model credentials belong only to inference")
     directory = Path(os.environ["RUNNER_TEMP"])
     identity = {"repository": run.REPO, "run": run_id, "base": parent}
@@ -397,6 +409,10 @@ def main():
         infer(identity, directory)
     elif phase == "normalize":
         normalize(identity, directory)
+    elif phase == "describe":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from describe import describe
+        describe(identity, directory, os.environ["CHECKED_TREE"])
     else:
         files, summary = read_proposal(directory / "normalized" / "proposal.json", identity)
         tree = os.environ["CHECKED_TREE"]
@@ -405,7 +421,7 @@ def main():
             verify(parent, files, tree)
         else:
             run.check(phase == "publish", "Unknown nightly phase")
-            publish(base, identity, files, tree, summary)
+            publish(base, identity, files, tree, os.environ.get("CHECKED_SUMMARY") or summary)
 
 
 if __name__ == "__main__":
