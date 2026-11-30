@@ -76,8 +76,10 @@ jobs:
           test "$OUTCOME" = failure
           grep -q '"jason"' mix.lock
           test ! -d _build/test/lib/jason
-      # The lock deps.get just wrote is current, so setup passes and compiles the dep.
+      # The lock deps.get just wrote is current, so uncached setup compiles the dep.
       - uses: ./setup # zizmor: ignore[self-repository]
+        with:
+          cache: "false"
       - run: test -d _build/test/lib/jason
 
   # The release script (release/): formatted, and it compiles (with no arguments it raises its

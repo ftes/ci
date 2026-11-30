@@ -2,6 +2,9 @@ name: Install a Playwright browser
 description: Installs the Playwright driver, a browser and its system packages, from caches when warm.
 
 inputs:
+  cache:
+    description: Use GitHub caches for the driver, browsers and system packages.
+    default: "true"
   browser:
     description: "chromium, firefox or webkit"
     default: chromium
@@ -31,6 +34,7 @@ runs:
 
     # The driver (with its Node.js) is the same for every browser, so it is cached once.
     - name: Restore Playwright driver
+      if: inputs.cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/playwright
@@ -38,6 +42,7 @@ runs:
 
     # Browsers depend on the driver version only, not its bundled Node.js.
     - name: Restore Playwright browser
+      if: inputs.cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/ms-playwright
@@ -51,6 +56,7 @@ runs:
     # take the newest. autoclean drops the superseded .debs.
     - name: Restore browser system packages
       id: apt-cache
+      if: inputs.cache == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         key: apt-${{ inputs.browser }}-${{ hashFiles(format('{0}/DRIVER_VERSION', inputs.driver-dir)) }}-${{ steps.image.outputs.os }}-${{ steps.image.outputs.day }}
@@ -80,7 +86,7 @@ runs:
         exit 1
 
     - name: Save browser system packages
-      if: inputs.save-apt-cache == 'true' && github.ref == 'refs/heads/main' && steps.apt-cache.outputs.cache-hit != 'true'
+      if: inputs.cache == 'true' && inputs.save-apt-cache == 'true' && github.ref == 'refs/heads/main' && steps.apt-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         key: ${{ steps.apt-cache.outputs.cache-primary-key }}

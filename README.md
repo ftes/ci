@@ -62,7 +62,8 @@ subscription credential only to `infer`. Check out the trusted base in every job
 
 When `infer` reports `proposed == 'true'`, upload `$RUNNER_TEMP/proposal.json`. Start a
 separate verification job only when that artifact exists. Use `cache-mode: none` and no model
-credentials or OIDC. Download the proposal by artifact ID to `$RUNNER_TEMP/proposal`, then run
+credentials or OIDC. Pass `cache: 'false'` to `setup` and `playwright-browser` when using them
+in that job. Download the proposal by artifact ID to `$RUNNER_TEMP/proposal`, then run
 `normalize`. If it returns no tree, stop. Otherwise upload `$RUNNER_TEMP/normalized/proposal.json`
 and run `verify` with the sealed tree.
 
