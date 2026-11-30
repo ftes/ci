@@ -15,6 +15,7 @@ per release and merges it once the repo's checks pass, so each repo's CI tests e
 | [`opencode-install`](opencode-install/action.yml) | installs the pinned OpenCode V2 CLI |
 | [`opencode`](opencode/action.yml) | gates `/agent`, reconciles PR verdicts, and runs and publishes reviews and commands |
 | [`opencode-nightly`](opencode-nightly/action.yml) | proposes one improvement and opens a checked PR ready for review |
+| [`trusted-publication`](trusted-publication/action.yml) | exposes a Python API to publish a checked Git index as a create-only draft PR |
 | [`review-threads`](review-threads/action.yml) | a PR's open findings by reviewer bots, for Claude to address; [`answer`](review-threads/answer/action.yml) replies, reacts and resolves the fixed ones |
 | [`kamal-deploy`](kamal-deploy/action.yml) | Ruby and Kamal with mise, SSH with pinned host keys, `kamal deploy` |
 | [`elixir-image.yml`](.github/workflows/elixir-image.yml) | reusable: keeps the Dockerfile's hexpm/elixir image on the repo's toolchain |

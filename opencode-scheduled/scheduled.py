@@ -527,10 +527,10 @@ def apply_patch(patch, mode, *, worktree=False):
     candidate_paths(mode, "--cached")
 
 
-def published_pr_matches(pr, branch, sha, parent):
+def published_pr_matches(pr, branch, sha, parent, *, base=None):
     return (pr["head"]["sha"] == sha and pr["head"]["ref"] == branch
             and (pr["head"]["repo"] or {}).get("full_name") == REPO
-            and pr["base"]["sha"] == parent and pr["base"]["ref"] == BASE
+            and pr["base"]["sha"] == parent and pr["base"]["ref"] == (BASE if base is None else base)
             and pr["base"]["repo"]["full_name"] == REPO and bot_login(pr, {BOT}))
 
 

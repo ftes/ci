@@ -1,0 +1,16 @@
+# In the trusted caller: sys.path.insert(0, os.environ["TRUSTED_PUBLICATION_PATH"])
+# then import trusted_publication. Use available(branch, aliases=...) during selection.
+# In a fresh trusted checkout, stage only verified files in the index, then call
+# publish_draft(repository=..., base=..., parent=..., branch=..., aliases=(...),
+#               title=..., body=..., commit_body=...). It returns a URL or None.
+# Set GH_TOKEN with contents/pull-requests: read; only publishing needs id-token: write.
+name: Trusted draft publication
+description: Expose the pinned Python publisher to trusted selection and publication steps.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: | # zizmor: ignore[github-env]
+        [[ "$GITHUB_ACTION_PATH" != *[$'\r\n']* ]]
+        # Runner-provided action directory; line breaks are rejected above.
+        echo "TRUSTED_PUBLICATION_PATH=$GITHUB_ACTION_PATH/../opencode-scheduled" >> "$GITHUB_ENV"
