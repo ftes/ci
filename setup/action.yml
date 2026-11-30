@@ -4,7 +4,9 @@ description: Installs the repo's Erlang and Elixir with mise, restores deps and 
 # The caller saves the cache, from one job and on main only (a PR's cache would be visible to that
 # PR alone), after a step that proves the build:
 #
-#   - if: success() && github.ref == 'refs/heads/main' && steps.setup.outputs.cache-hit != 'true'
+#   - if: >-
+#       success() && github.ref == 'refs/heads/main' &&
+#       steps.setup.outputs.cache-key != '' && steps.setup.outputs.cache-hit != 'true'
 #     uses: actions/cache/save@<sha>
 #     with: {key: "${{ steps.setup.outputs.cache-key }}", path: "deps\n_build"}
 
