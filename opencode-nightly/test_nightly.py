@@ -27,8 +27,26 @@ class NightlyTest(unittest.TestCase):
               patch.object(run, "app_token", return_value=contextlib.nullcontext("app-token")),
               patch.object(run, "git", return_value="commit"), patch.object(run, "git_http_env"),
               contextlib.redirect_stdout(io.StringIO())):
-            nightly.publish("main", identity, {"lib/sample.ex": "new\n"}, "tree")
+            nightly.publish("main", identity, {"lib/sample.ex": "new\n"}, "tree",
+                            "Share the conversion path to keep cookie fields consistent.")
         self.assertIs(api.call_args.kwargs["payload"]["draft"], False)
+        self.assertEqual(api.call_args.kwargs["payload"]["body"],
+                         "## Summary\n\nShare the conversion path to keep cookie fields consistent.\n\n"
+                         "## Verification\n\n`mix check` passed.")
+
+    def test_artifact_keeps_valid_summary_and_accepts_older_proposals(self):
+        identity = {"base": "parent", "run": "123"}
+        files = {"lib/sample.ex": "new\n"}
+        summary = "Move shared conversion into `convert/1`."
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.dict(os.environ, NIGHTLY_EDIT_PATHS="lib/*.ex", NIGHTLY_EXCLUDE="")):
+            path = Path(tmp) / "proposal.json"
+            nightly.write_proposal(path, identity, files, summary)
+            self.assertEqual(nightly.read_proposal(path, identity), (files, summary))
+            path.write_text(json.dumps(identity | {"files": files}))
+            self.assertEqual(nightly.read_proposal(path, identity), (files, ""))
+            nightly.write_proposal(path, identity, files, "Fixes #1")
+            self.assertEqual(nightly.read_proposal(path, identity), (files, ""))
 
     def test_retry_requires_the_existing_pr_to_match_the_checked_base_and_tree(self):
         repo = "ftes/example"
