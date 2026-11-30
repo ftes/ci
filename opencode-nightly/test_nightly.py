@@ -30,6 +30,27 @@ class NightlyTest(unittest.TestCase):
             nightly.publish("main", identity, {"lib/sample.ex": "new\n"}, "tree")
         self.assertIs(api.call_args.kwargs["payload"]["draft"], False)
 
+    def test_retry_requires_the_existing_pr_to_match_the_checked_base_and_tree(self):
+        repo = "ftes/example"
+        parent, tree = "parent", "tree"
+        commit = {"parents": [{"sha": parent}], "tree": {"sha": tree}}
+        pr = {"head": {"repo": {"full_name": repo}, "ref": "opencode/nightly-123", "sha": "a" * 40},
+              "base": {"sha": parent, "ref": "main"}, "user": {"login": run.BOT},
+              "draft": False, "html_url": "https://example.test/pull/1"}
+        with (patch.object(run, "REPO", repo), patch.object(run, "api") as api,
+              patch.object(nightly, "actor_allowed"), patch.object(nightly, "stage", return_value=tree),
+              patch.object(run, "app_token") as auth, contextlib.redirect_stdout(io.StringIO())):
+            args = ("main", {"base": parent, "run": "123"}, {"lib/sample.ex": "new\n"}, tree)
+            api.side_effect = [[pr], commit]
+            nightly.publish(*args)
+            api.side_effect = [[pr | {"base": {"sha": "moved", "ref": "main"}}]]
+            with self.assertRaisesRegex(ValueError, "differs from the checked parent"):
+                nightly.publish(*args)
+            api.side_effect = [[pr], commit | {"tree": {"sha": "different"}}]
+            with self.assertRaisesRegex(ValueError, "does not contain the checked commit"):
+                nightly.publish(*args)
+            auth.assert_not_called()
+
     def test_stage_reconstructs_the_exact_tree_using_only_tracked_regular_files(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             run.git("init", "-q")
@@ -52,9 +73,13 @@ class NightlyTest(unittest.TestCase):
                 nightly.stage(parent, {"lib/sample.ex": "new\n" * nightly.MAX_LINES})
 
     def test_rejects_excluded_paths_and_reserves_editing_for_the_primary(self):
-        with patch.dict(os.environ, NIGHTLY_EXCLUDE="lib/generated/*.ex"):
+        with patch.dict(os.environ, NIGHTLY_EDIT_PATHS="lib/runtime/*.ex lib/generated/*.ex",
+                        NIGHTLY_EXCLUDE="lib/generated/*.ex"):
             with self.assertRaisesRegex(ValueError, "proposal path"):
                 nightly.valid_files({"lib/generated/protocol.ex": "content"})
+            with self.assertRaisesRegex(ValueError, "proposal path"):
+                nightly.valid_files({"lib/client/browser.ex": "content"})
+            self.assertTrue(nightly.editable("lib/runtime/session.ex"))
             config = nightly.settings()
         self.assertNotIn("permissions", config["agents"]["survey"])
         self.assertIn(run.permission("edit", "lib/generated/*.ex", "deny"), config["agents"]["ci"]["permissions"])
