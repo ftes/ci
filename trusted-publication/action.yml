@@ -1,5 +1,8 @@
 # In the trusted caller: sys.path.insert(0, os.environ["TRUSTED_PUBLICATION_PATH"])
 # then import trusted_publication. Use available(branch, aliases=...) during selection.
+# In Bash with set -e, keep the assignment separate so API errors fail selection:
+# available=$(python3 -I -B "$TRUSTED_PUBLICATION_PATH/available.py" "$branch" "$alias")
+# [[ $available == true ]] || exit 0
 # In a fresh trusted checkout, stage only verified files in the index, then call
 # publish_draft(repository=..., base=..., parent=..., branch=..., aliases=(...),
 #               title=..., body=..., commit_body=...). It returns a URL or None.

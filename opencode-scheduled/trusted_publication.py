@@ -1,6 +1,7 @@
 """Publish an already validated Git index from a trusted checkout."""
 
 import re
+import sys
 
 from scheduled import (HEX_SHA, REPO, api, app_token, branch_prs, commit, git,
                        published_pr_matches, push, ref, remote_head, require)
@@ -11,13 +12,13 @@ def available(branch, *, aliases=(), publishing=False):
     for candidate in (branch, *aliases):
         git("check-ref-format", ref(candidate))
         if branch_prs(candidate):
-            print(f"A PR already handled {candidate}.")
+            print(f"A PR already handled {candidate}.", file=sys.stderr)
             return False
         if remote_head(candidate) is not None:
             require(not (publishing and candidate == branch),
                     f"Incomplete publication: {branch} exists without a PR. Inspect its parent "
                     "and tree against the checked artifact before manually opening a draft.")
-            print(f"Branch {candidate} already exists.")
+            print(f"Branch {candidate} already exists.", file=sys.stderr)
             return False
     return True
 

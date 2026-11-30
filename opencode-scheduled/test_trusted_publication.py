@@ -1,5 +1,8 @@
 from contextlib import chdir, nullcontext
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -80,3 +83,26 @@ class PublicationTest(unittest.TestCase):
         self.api.side_effect = wrong_head
         with self.assertRaisesRegex(ValueError, "Unexpected publication PR"):
             publication.publish_draft(**self.args)
+
+
+class AvailabilityCliTest(unittest.TestCase):
+    def test_stdout_distinguishes_available_and_occupied_from_failure(self):
+        script = Path(publication.__file__).with_name("available.py")
+        with tempfile.TemporaryDirectory() as root:
+            gh = Path(root, "gh")
+            gh.write_text("""#!/bin/sh
+case "$2" in
+    */matching-refs/heads/taken) echo '[{"ref":"refs/heads/taken","object":{"sha":"abc"}}]' ;;
+    */matching-refs/heads/error) exit 1 ;;
+    *) echo '[]' ;;
+esac
+""")
+            gh.chmod(0o755)
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", GITHUB_REPOSITORY="owner/project")
+            for alias, success, stdout in (("free", True, "true\n"), ("taken", True, "false\n"),
+                                           ("error", False, "")):
+                with self.subTest(alias=alias):
+                    result = subprocess.run([sys.executable, "-I", "-B", script, "target", alias],
+                                            env=env, cwd=root, text=True, capture_output=True)
+                    self.assertEqual(result.returncode == 0, success, result.stderr)
+                    self.assertEqual(result.stdout, stdout)
