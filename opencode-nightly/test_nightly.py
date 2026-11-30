@@ -37,7 +37,7 @@ class NightlyTest(unittest.TestCase):
     def test_artifact_keeps_valid_summary_and_accepts_older_proposals(self):
         identity = {"base": "parent", "run": "123"}
         files = {"lib/sample.ex": "new\n"}
-        summary = "Move shared conversion into `convert/1`."
+        summary = "Replace `x < 0` with an early return."
         with (tempfile.TemporaryDirectory() as tmp,
               patch.dict(os.environ, NIGHTLY_EDIT_PATHS="lib/*.ex", NIGHTLY_EXCLUDE="")):
             path = Path(tmp) / "proposal.json"
@@ -45,8 +45,26 @@ class NightlyTest(unittest.TestCase):
             self.assertEqual(nightly.read_proposal(path, identity), (files, summary))
             path.write_text(json.dumps(identity | {"files": files}))
             self.assertEqual(nightly.read_proposal(path, identity), (files, ""))
-            nightly.write_proposal(path, identity, files, "Fixes #1")
-            self.assertEqual(nightly.read_proposal(path, identity), (files, ""))
+            for unsafe in ("Fixes #1", "<details>Hidden</details>", "<!-- hidden -->"):
+                with self.subTest(unsafe=unsafe):
+                    nightly.write_proposal(path, identity, files, unsafe)
+                    self.assertEqual(nightly.read_proposal(path, identity), (files, ""))
+
+    def test_normalization_drops_the_summary_when_an_edit_disappears(self):
+        identity = {"base": "parent", "run": "123"}
+        files = {"lib/changes.ex": "changed", "lib/formatting.ex": "unformatted"}
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.dict(os.environ, NIGHTLY_EDIT_PATHS="lib/*.ex", NIGHTLY_EXCLUDE=""),
+              patch.object(nightly, "original", return_value=b"original"),
+              patch.object(run, "capture", side_effect=[b"changed", b"original"]),
+              patch.object(nightly, "stage", return_value="tree"),
+              patch.object(nightly, "output")):
+            directory = Path(tmp)
+            (directory / "proposal").mkdir()
+            nightly.write_proposal(directory / "proposal" / "proposal.json", identity, files, "Describe both edits.")
+            nightly.normalize(identity, directory)
+            self.assertEqual(nightly.read_proposal(directory / "normalized" / "proposal.json", identity),
+                             ({"lib/changes.ex": "changed"}, ""))
 
     def test_retry_requires_the_existing_pr_to_match_the_checked_base_and_tree(self):
         repo = "ftes/example"

@@ -210,7 +210,8 @@ def proposal_summary(text):
         return ""
     text = text.strip()
     if (len(text) > SUMMARY_LIMIT or any(not char.isprintable() and char != "\n" for char in text)
-            or re.search(r"<|```|~~~|[@#][\w-]+|https?://|/agent\b|!\[|\]\(", text, re.IGNORECASE)):
+            or re.search(r"</?[a-z][^>]*>|<[!?]|```|~~~|[@#][\w-]+|https?://|/agent\b|!\[|\]\(",
+                         text, re.IGNORECASE)):
         return ""
     return text
 
@@ -305,6 +306,8 @@ def normalize(identity, directory):
         return
     artifact = directory / "normalized" / "proposal.json"
     artifact.parent.mkdir()
+    if normalized.keys() != files.keys():
+        summary = ""
     write_proposal(artifact, identity, normalized, summary)
     output("tree", stage(parent, normalized))
 
