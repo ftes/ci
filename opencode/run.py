@@ -147,10 +147,12 @@ def config():
 
 
 def model():
-    """The caller's OPENCODE_MODEL, limited to the Claude subscription and OpenCode Go providers."""
-    name = os.environ.get("OPENCODE_MODEL", "").strip() or DEFAULT_MODEL
-    check(re.fullmatch(r"(?:claude-agent|opencode-go)/[A-Za-z0-9][A-Za-z0-9._-]*", name),
-          "OPENCODE_MODEL must be claude-agent/<model> or opencode-go/<model>")
+    """The caller's OPENCODE_MODEL, limited to the Claude subscription and OpenCode Go providers.
+
+    Unlike opencode-auth's condition, this doesn't trim: both read a padded value as a Go model."""
+    name = os.environ.get("OPENCODE_MODEL", "") or DEFAULT_MODEL
+    check(re.fullmatch(r"(?:claude-agent|opencode-go)/[A-Za-z0-9][A-Za-z0-9._-]*(?:#[A-Za-z0-9_-]+)?", name),
+          "OPENCODE_MODEL must be claude-agent/<model>[#variant] or opencode-go/<model>[#variant]")
     return name
 
 
@@ -162,7 +164,7 @@ def session_env(home, settings, name, *, base=SAFE_ENV):
         XDG_CACHE_HOME=f"{home}/cache", XDG_STATE_HOME=f"{home}/state",
         OPENCODE_DISABLE_PROJECT_CONFIG="1", OPENCODE_CONFIG_PROJECT_DISABLE="1",
     )
-    provider, model_id = name.split("/", 1)
+    provider, model_id = name.partition("#")[0].split("/", 1)
     if provider == "opencode-go":
         check(os.environ.get("OPENCODE_API_KEY"), "OPENCODE_API_KEY is required for opencode-go models")
         env.update(OPENCODE_API_KEY=os.environ["OPENCODE_API_KEY"], OPENCODE_CONFIG_CONTENT=json.dumps(settings))
