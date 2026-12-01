@@ -31,6 +31,24 @@ jobs:
       - run: shellcheck claude-review/*.sh review-threads/*.sh
       - run: python3 -B -m unittest discover -s opencode
 
+  # Same runner and toolchain preparation as the nightly inference jobs, without model credentials.
+  formatter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cp -R test/fixture/. .
+      - uses: ./setup # zizmor: ignore[self-repository]
+        with:
+          cache: "false"
+      - run: python3 -I -B opencode-nightly/formatter.py
+
   # `setup` on the fixture project. Erlang must come precompiled: a cold install from source takes
   # ~5 min per job. The reinstall forbids compiling, so it fails if setup's precompiled OS is
   # missing or has no build, even when mise's cache restored Erlang. Then setup must fail when
@@ -103,7 +121,7 @@ jobs:
   quality:
     name: quality
     if: always()
-    needs: [lint, setup, release]
+    needs: [lint, setup, release, formatter]
     runs-on: ${{ vars.RUNNER == 'github' && 'ubuntu-26.04' || 'ubicloud-standard-2-ubuntu-2604' }}
     timeout-minutes: 5
     permissions: {}
