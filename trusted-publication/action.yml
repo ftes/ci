@@ -16,4 +16,4 @@ runs:
       run: | # zizmor: ignore[github-env]
         [[ "$GITHUB_ACTION_PATH" != *[$'\r\n']* ]]
         # Runner-provided action directory; line breaks are rejected above.
-        echo "TRUSTED_PUBLICATION_PATH=$GITHUB_ACTION_PATH/../opencode-scheduled" >> "$GITHUB_ENV"
+        echo "TRUSTED_PUBLICATION_PATH=$GITHUB_ACTION_PATH" >> "$GITHUB_ENV"

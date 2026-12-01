@@ -146,13 +146,18 @@ def config():
     }
 
 
-def model():
+def model(*, claude_only=False):
     """The caller's OPENCODE_MODEL, limited to the Claude subscription and OpenCode Go providers.
 
-    Unlike opencode-auth's condition, this doesn't trim: both read a padded value as a Go model."""
+    Unlike opencode-auth's condition, this doesn't trim: both read a padded value as a Go model.
+    A job without OIDC passes claude_only: a Go model can't authenticate there, so it warns and
+    uses the default."""
     name = os.environ.get("OPENCODE_MODEL", "") or DEFAULT_MODEL
     check(re.fullmatch(r"(?:claude-agent|opencode-go)/[A-Za-z0-9][A-Za-z0-9._-]*(?:#[A-Za-z0-9_-]+)?", name),
           "OPENCODE_MODEL must be claude-agent/<model>[#variant] or opencode-go/<model>[#variant]")
+    if claude_only and not name.startswith("claude-agent/"):
+        print(f"::warning::This job runs only Claude models; using {DEFAULT_MODEL} instead of {name}.")
+        return DEFAULT_MODEL
     return name
 
 
@@ -223,7 +228,7 @@ def final_object(text):
     for match in re.finditer(r"(?:^|(?<=\n))\{", text):
         try:
             value, end = decoder.raw_decode(text, match.start())
-        except ValueError:
+        except (ValueError, RecursionError):
             if not closes(text, match.start()):
                 raise ValueError("OpenCode ended with a truncated JSON object") from None
             continue
