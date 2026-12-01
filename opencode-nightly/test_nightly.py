@@ -13,6 +13,44 @@ import run
 
 
 class NightlyTest(unittest.TestCase):
+    def test_only_a_nonempty_failed_check_exports_a_bounded_single_line_diagnostic(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+            mix = Path(tmp, "mix")
+            mix.write_text("#!/bin/sh\nprintf '%09000d\\n' 0\nprintf 'compiler error\\nfake=output\\n' >&2\nexit 1\n")
+            mix.chmod(0o755)
+            outputs = Path(tmp, "outputs")
+            with (patch.dict(os.environ, PATH=tmp, GITHUB_OUTPUT=str(outputs)),
+                  contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO()))):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    nightly.check_with_diagnostic()
+                lines = outputs.read_text().splitlines()
+                self.assertEqual(len(lines), 1)
+                diagnostic = json.loads(lines[0].removeprefix("diagnostic="))
+                self.assertLessEqual(len(diagnostic), nightly.DIAGNOSTIC_BYTES)
+                self.assertTrue(diagnostic.endswith("compiler error\nfake=output"))
+                outputs.unlink()
+                mix.write_text("#!/bin/sh\nexit 0\n")
+                nightly.check_with_diagnostic()
+                self.assertFalse(outputs.exists())
+
+    def test_repair_seeds_only_the_matching_sealed_proposal_in_the_editor_workspace(self):
+        identity = {"repository": "ftes/example", "base": "base", "run": "123"}
+        files = {"lib/a.ex": "failed edit"}
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.dict(os.environ, NIGHTLY_EDIT_PATHS="lib/*.ex", NIGHTLY_EXCLUDE="")):
+            directory = Path(tmp)
+            workspace = directory / "workspace"
+            (workspace / "lib").mkdir(parents=True)
+            (directory / "failed").mkdir()
+            nightly.write_proposal(directory / "failed/proposal.json", identity, files, "")
+            originals = {"lib/a.ex": b"original"}
+            with self.assertRaisesRegex(ValueError, "another run"):
+                nightly.seed_repair(identity | {"run": "124"}, directory, workspace, originals)
+            with self.assertRaisesRegex(ValueError, "outside the editor workspace"):
+                nightly.seed_repair(identity, directory, workspace, {})
+            self.assertEqual(nightly.seed_repair(identity, directory, workspace, originals), files)
+            self.assertEqual(nightly.collect_edits(workspace, originals), files)
+
     def test_only_local_open_nightlies_or_legacy_drafts_block_selection(self):
         def pr(branch, repo="ftes/example", draft=False):
             return {"head": {"ref": branch, "repo": {"full_name": repo}}, "draft": draft}
