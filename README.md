@@ -41,8 +41,9 @@ Every OpenCode runner (`opencode`, `opencode-nightly`, `opencode-scheduled`) tak
 input; pass the repository Actions variable `vars.OPENCODE_MODEL`. Empty means
 `claude-agent/claude-opus-5-5`, which runs through the Claude Code subscription: pass the
 `CLAUDE_CODE_OAUTH_TOKEN` secret as `claude-token`. To switch to OpenCode Go, set the variable to
-`opencode-go/<model>`, set `OPENCODE_CLIENT_ID`, and run `opencode-auth` (skip it for
-`claude-agent/` models) to pass its `token` as `model-token`. Other providers are rejected.
+`opencode-go/<model>` and set `OPENCODE_CLIENT_ID`. Always run `opencode-auth` with the same
+`model` and pass its `token` as `model-token`; it skips the exchange for Claude models. Other
+providers are rejected.
 
 ## Interactive OpenCode
 

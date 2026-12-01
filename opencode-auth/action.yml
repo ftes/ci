@@ -1,10 +1,13 @@
 name: OpenCode auth
-description: Exchanges the job's GitHub OIDC token for a short-lived OpenCode service-account token.
+description: Exchanges the job's GitHub OIDC token for a short-lived OpenCode service-account token, for opencode-go models.
 
 inputs:
   client-id:
     description: The OpenCode service account's GitHub Actions client ID
     required: true
+  model:
+    description: "The caller's OPENCODE_MODEL. Empty or claude-agent/ models need no exchange: the token is empty."
+    default: opencode-go/
 
 outputs:
   token:
@@ -16,6 +19,7 @@ runs:
   steps:
     - name: Sign in to OpenCode
       id: auth
+      if: inputs.model != '' && !startsWith(inputs.model, 'claude-agent/')
       shell: bash
       env:
         AUDIENCE: https://opencode.ai/console
