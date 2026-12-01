@@ -5,7 +5,7 @@ description: Propose, check, or publish one improvement using an isolated Claude
 # scheduled reruns. NIGHTLY_MAX_{FILE,WORKSPACE,ARTIFACT}_BYTES can lower the built-in limits.
 inputs:
   phase:
-    description: "One of select, infer, normalize, verify, publish."
+    description: "One of select, infer, repair, normalize, verify, publish."
     required: true
   prompt:
     description: Trusted repository prompt file.
@@ -26,12 +26,21 @@ inputs:
     description: Tree sealed by normalize. Required for verify and publish.
     default: ""
   claude-token:
-    description: Claude Code subscription credential. Required only by infer.
+    description: Claude Code subscription credential. Required only by infer and repair.
     default: ""
   editor-tools:
     description: "mise: use the caller's test-mode ftes/ci/setup toolchain; true: use the caller's nightly-formatter image."
     default: "false"
+  capture-diagnostic:
+    description: "First verification only: return bounded mix check output on failure. The step still fails."
+    default: "false"
+  repair-diagnostic:
+    description: JSON string from the failed verification. Used only by repair.
+    default: ""
 outputs:
+  diagnostic:
+    description: Bounded diagnostic from a failed mix check, if requested.
+    value: ${{ steps.run.outputs.diagnostic }}
   eligible:
     description: Whether inference may start.
     value: ${{ steps.run.outputs.eligible }}
@@ -45,13 +54,13 @@ runs:
   using: composite
   steps:
     - name: Install the pinned model CLIs
-      if: inputs.phase == 'infer'
+      if: inputs.phase == 'infer' || inputs.phase == 'repair'
       shell: bash
       run: | # zizmor: ignore[adhoc-packages] (pinned releases, installed before model credentials are supplied)
         npm install --prefix "$RUNNER_TEMP/nightly-tools" --no-audit --no-fund \
           @opencode/cli@2.4.2 @anthropic-ai/claude-code@2.1.332
     - name: Prepare the offline mise formatter
-      if: inputs.phase == 'infer' && inputs.editor-tools == 'mise'
+      if: (inputs.phase == 'infer' || inputs.phase == 'repair') && inputs.editor-tools == 'mise'
       shell: bash
       env:
         MIX_ENV: test
@@ -59,7 +68,7 @@ runs:
         NIGHTLY_PHASE: prepare-formatter
       run: python3 -I -B "$GITHUB_ACTION_PATH/nightly.py"
     - name: Install the editor tool server
-      if: inputs.phase == 'infer' && (inputs.editor-tools == 'true' || inputs.editor-tools == 'mise')
+      if: (inputs.phase == 'infer' || inputs.phase == 'repair') && (inputs.editor-tools == 'true' || inputs.editor-tools == 'mise')
       shell: bash
       run: | # zizmor: ignore[adhoc-packages] (installed before model authentication)
         python3 -m venv "$RUNNER_TEMP/nightly-mcp"
@@ -68,6 +77,8 @@ runs:
       shell: bash
       env:
         NIGHTLY_PHASE: ${{ inputs.phase }}
+        NIGHTLY_CAPTURE_DIAGNOSTIC: ${{ inputs.capture-diagnostic }}
+        NIGHTLY_REPAIR_DIAGNOSTIC: ${{ inputs.repair-diagnostic }}
         NIGHTLY_EDITOR_TOOLS: ${{ inputs.editor-tools }}
         NIGHTLY_PROMPT: ${{ inputs.prompt }}
         NIGHTLY_FOCUS: ${{ inputs.focus }}
