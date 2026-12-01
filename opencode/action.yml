@@ -7,8 +7,14 @@ inputs:
     required: true
   branch:
     description: The authorized branch output by gate (command mode).
+  model:
+    description: "Model for review and command modes: claude-agent/<model> (default claude-agent/claude-opus-5-5) or opencode-go/<model>. Pass vars.OPENCODE_MODEL."
+    default: ""
+  claude-token:
+    description: Claude Code subscription credential, for claude-agent models.
+    default: ""
   model-token:
-    description: Short-lived OpenCode model token from opencode-auth (review and command modes).
+    description: Short-lived OpenCode model token from opencode-auth, for opencode-go models.
   guidance:
     description: Repository-specific instructions to append to the shared prompt.
 
@@ -37,7 +43,9 @@ runs:
       env:
         MODE: ${{ inputs.mode }}
         GH_TOKEN: ${{ github.token }}
+        OPENCODE_MODEL: ${{ inputs.model }}
         OPENCODE_API_KEY: ${{ inputs.model-token }}
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-token }}
         OPENCODE_GUIDANCE: ${{ inputs.guidance }}
         NUMBER: ${{ github.event.pull_request.number }}
         HEAD: ${{ github.event.pull_request.head.sha }}

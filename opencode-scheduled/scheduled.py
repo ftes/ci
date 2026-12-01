@@ -14,6 +14,9 @@ import time
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "opencode"))
+import run as runner  # noqa: E402
+
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
 BASE = os.environ.get("BASE", "")
@@ -26,7 +29,6 @@ HEX_SHA = r"[0-9a-f]{40}"
 UPSTREAM = r"upstream/[0-9]+\.[0-9]+\.[0-9]+"
 NIGHTLY = r"(?:opencode|claude)/nightly-[0-9]+(?:-[0-9]+)?"
 FAILURES = {"failure", "timed_out"}
-TOOL_ENV = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "OPENCODE_API_KEY")
 
 
 def require(condition, message):
@@ -215,17 +217,14 @@ def agent(prompt, shape, mode, *, source):
             "triage": 60, "fix": 60, "recreate": 60, "improve": 150,
         }[mode]}},
     }
+    name = runner.model()
     with tempfile.TemporaryDirectory() as home:
-        env = {key: os.environ[key] for key in TOOL_ENV if key in os.environ}
-        env.update(XDG_CONFIG_HOME=f"{home}/config", XDG_DATA_HOME=f"{home}/data",
-                   XDG_CACHE_HOME=f"{home}/cache", XDG_STATE_HOME=f"{home}/state",
-                   OPENCODE_CONFIG_CONTENT=json.dumps(config), OPENCODE_DISABLE_PROJECT_CONFIG="1",
-                   OPENCODE_CONFIG_PROJECT_DISABLE="1")
+        env = runner.session_env(home, config, name)
         message = (f"{prompt}\n\nLeave edits uncommitted. Do not push or write to GitHub. "
                    f"Return exactly one JSON object, no Markdown fences, in this shape:\n{shape}")
         with tempfile.TemporaryFile(mode="w+") as events:
             run = subprocess.run(["opencode", "--standalone", "run", "--archived", "--format", "json",
-                                  "--agent", "ci", "--model", "opencode-go/kimi-k3.1-pro", message],
+                                  "--agent", "ci", "--model", name, message],
                                   stdout=events, env=env, cwd=source)
             run.check_returncode()
             events.seek(0)
@@ -240,7 +239,7 @@ def agent(prompt, shape, mode, *, source):
                     stopped = event["part"]["reason"] == "stop"
                 require(event["type"] != "error", "OpenCode returned an error")
             require(stopped, "OpenCode did not finish its answer")
-            return json.loads("".join(chunks))
+            return runner.final_object("".join(chunks))
 
 
 def protected(path):

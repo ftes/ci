@@ -20,7 +20,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import formatter
 
 
-MODEL = "claude-opus-5-5"
 STEP_LIMIT = 150
 SOURCE_PATH = r"(?:[\w-]+/)*[\w-][\w.-]*"
 SOURCE = rf"(?:lib/{SOURCE_PATH}\.ex|test/{SOURCE_PATH}\.exs?)"
@@ -135,7 +134,6 @@ def materialize(parent, workspace):
 
 def settings():
     config = run.config()
-    config["providers"] = {"claude-agent": {"models": {MODEL: {"name": "Claude Opus 5.5", "modelID": MODEL}}}}
     config["permissions"].append(run.permission("external_directory", effect="deny"))
     config["policies"].append(run.permission("tool.use", "shell:*", "deny"))
     config["agents"]["ci"].update(steps=STEP_LIMIT, permissions=[
@@ -184,21 +182,11 @@ def result_from_events(stdout):
     return "".join(final)
 
 
-def claude(prompt, workspace, token, config):
+def session(prompt, workspace, name, config):
     with tempfile.TemporaryDirectory() as tmp:
-        env = {name: os.environ[name] for name in ("PATH", "LANG", "LC_ALL") if name in os.environ}
-        env.update(
-            HOME=f"{tmp}/home", CLAUDE_CONFIG_DIR=f"{tmp}/claude", XDG_CONFIG_HOME=f"{tmp}/config",
-            XDG_DATA_HOME=f"{tmp}/data", XDG_CACHE_HOME=f"{tmp}/cache", XDG_STATE_HOME=f"{tmp}/state",
-            CLAUDE_CODE_OAUTH_TOKEN=token, OPENCODE_CONFIG_CONTENT=json.dumps(config),
-            OPENCODE_DISABLE_PROJECT_CONFIG="1", OPENCODE_CONFIG_PROJECT_DISABLE="1",
-        )
-        Path(env["HOME"]).mkdir()
-        opencode = ["opencode", "--standalone"]
-        subprocess.run([*opencode, "auth", "login", "claude-agent", "--method", "claude-login"],
-                       cwd=tmp, env=env, input=b"", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        env = run.session_env(tmp, config, name, base=("PATH", "LANG", "LC_ALL"))
         result = subprocess.run(
-            [*opencode, "run", "--archived", "--format", "json", "--agent", "ci", "--model", f"claude-agent/{MODEL}"],
+            ["opencode", "--standalone", "run", "--archived", "--format", "json", "--agent", "ci", "--model", name],
             cwd=workspace, env=env, input=prompt.encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
     if not result.stdout:
@@ -269,8 +257,7 @@ def seed_repair(identity, directory, workspace, originals):
 
 
 def infer(identity, directory, repair=False):
-    token = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
-    run.check(token, "CLAUDE_CODE_OAUTH_TOKEN is required")
+    name = run.model()
     context = json.loads((directory / "nightly-context.json").read_text())
     run.check(all(context.get(key) == value for key, value in identity.items()),
               "Nightly context belongs to another run or base")
@@ -336,18 +323,21 @@ def infer(identity, directory, repair=False):
                 "nightly_submit_summary with what changed, why it is simpler, and what behavior is preserved. "
                 "Omit counts and check results. If you edit again, repeat those tools. No tools are needed for no edits."
             )
-        summary = claude(instructions, workspace, token, config)
+        summary = session(instructions, workspace, name, config)
         files = collect_edits(workspace, originals)
         if repair and (not files or files == failed_files):
             print("No revised proposal to verify.")
             return
         if editor_tools and files:
             summary = recorded_summary(state / "summary.json", files)
-    summary = summary.replace(token, "[redacted]").strip()
+    for secret in (os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), os.environ.get("OPENCODE_API_KEY")):
+        if secret:
+            summary = summary.replace(secret, "[redacted]")
+    summary = summary.strip()
     if not files:
         print("No improvement proposed.")
         excerpt = json.dumps(summary[:800]).replace("##[", r"\u0023#[")
-        print(f"Claude's no-edit summary: {excerpt if summary else '(no final text)'}")
+        print(f"The model's no-edit summary: {excerpt if summary else '(no final text)'}")
         return
     write_proposal(directory / "proposal.json", identity, files, summary)
     output("proposed", "true")

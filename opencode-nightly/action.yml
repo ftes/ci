@@ -1,5 +1,5 @@
 name: OpenCode nightly improvement
-description: Propose, check, or publish one improvement using an isolated Claude Code session.
+description: Propose, check, or publish one improvement using an isolated OpenCode session.
 # Workflow-wide environment overrides apply the same policy in every job. NIGHTLY_MIN_ROLE
 # defaults to write; maintain requires the maintain/admin repository role on manual runs and
 # scheduled reruns. NIGHTLY_MAX_{FILE,WORKSPACE,ARTIFACT}_BYTES can lower the built-in limits.
@@ -25,8 +25,14 @@ inputs:
   sealed-tree:
     description: Tree sealed by normalize. Required for verify and publish.
     default: ""
+  model:
+    description: "Model for infer and repair: claude-agent/<model> (default claude-agent/claude-opus-5-5) or opencode-go/<model>. Pass vars.OPENCODE_MODEL."
+    default: ""
   claude-token:
-    description: Claude Code subscription credential. Required only by infer and repair.
+    description: Claude Code subscription credential, for claude-agent models. Used only by infer and repair.
+    default: ""
+  model-token:
+    description: Short-lived OpenCode model token from opencode-auth, for opencode-go models. Used only by infer and repair.
     default: ""
   editor-tools:
     description: "mise: use the caller's test-mode ftes/ci/setup toolchain; true: use the caller's nightly-formatter image."
@@ -89,5 +95,7 @@ runs:
         BASE_BRANCH: ${{ github.event.repository.default_branch }}
         TRIGGERING_ACTOR: ${{ github.triggering_actor }}
         GH_TOKEN: ${{ (inputs.phase == 'select' || inputs.phase == 'publish') && github.token || '' }}
+        OPENCODE_MODEL: ${{ inputs.model }}
         CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-token }}
+        OPENCODE_API_KEY: ${{ inputs.model-token }}
       run: PATH="$RUNNER_TEMP/nightly-tools/node_modules/.bin:$PATH" python3 -I -B "$GITHUB_ACTION_PATH/nightly.py"

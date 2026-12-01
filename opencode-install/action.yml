@@ -1,9 +1,9 @@
 name: Install OpenCode
-description: Install the pinned OpenCode V2 CLI.
+description: Install the pinned OpenCode V2 CLI and the Claude Code CLI that its claude-agent provider runs.
 
 runs:
   using: composite
   steps:
     - shell: bash
-      # The CLI package and its platform packages are pinned to the same version.
-      run: npm install --global @opencode/cli@2.4.2 # zizmor: ignore[adhoc-packages]
+      # The CLI packages and their platform packages are pinned to the same versions as opencode-nightly.
+      run: npm install --global @opencode/cli@2.4.2 @anthropic-ai/claude-code@2.1.332 # zizmor: ignore[adhoc-packages]

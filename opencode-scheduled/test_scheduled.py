@@ -11,7 +11,11 @@ import scheduled
 
 class ScheduledTest(unittest.TestCase):
     def test_improvement_model_has_no_shell_or_project_integrations(self):
-        def run(*args, **options):
+        def run(args, **options):
+            if args[2:4] == ["auth", "login"]:
+                return unittest.mock.Mock()
+            self.assertIn("claude-agent/claude-opus-5-5", args)
+            self.assertNotIn("OPENCODE_API_KEY", options["env"])
             settings = json.loads(options["env"]["OPENCODE_CONFIG_CONTENT"])
             self.assertFalse(settings["lsp"])
             self.assertFalse(settings["formatter"])
@@ -25,7 +29,9 @@ class ScheduledTest(unittest.TestCase):
                                     '{"type":"step_finish","part":{"reason":"stop"}}\n')
             return unittest.mock.Mock()
 
-        with patch.object(scheduled.subprocess, "run", side_effect=run):
+        with (patch.object(scheduled.subprocess, "run", side_effect=run),
+              patch.dict(scheduled.os.environ, CLAUDE_CODE_OAUTH_TOKEN="test", OPENCODE_API_KEY="unused",
+                         OPENCODE_MODEL="")):
             self.assertEqual(scheduled.agent("Improve", "{}", "improve", source=Path(".")), {})
 
     def test_improvement_artifact_is_a_patch_applied_to_a_fresh_index(self):
