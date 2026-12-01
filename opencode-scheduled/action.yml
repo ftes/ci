@@ -1,9 +1,15 @@
 name: OpenCode scheduled maintenance
 description: Run a scheduled maintenance task and publish only its validated result.
 inputs:
+  model:
+    description: "claude-agent/<model> (default claude-agent/claude-opus-5-5) or opencode-go/<model>. Pass vars.OPENCODE_MODEL."
+    default: ""
+  claude-token:
+    description: Claude Code subscription credential, for claude-agent models.
+    default: ""
   client-id:
-    description: OpenCode's public OIDC client ID.
-    required: true
+    description: OpenCode's public OIDC client ID, for opencode-go models.
+    default: ""
   mode:
     description: "Scheduled operation: triage, fix, recreate, improve, or exhaust."
     required: true
@@ -41,12 +47,13 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Install OpenCode V2
+    - name: Install OpenCode V2 and Claude Code
       if: inputs.phase == 'plan'
-      uses: ftes/ci/opencode-install@e53e22699f50c88157237931a10500d367cca47c # v1.0.13
+      shell: bash
+      run: npm install --global @opencode/cli@2.4.2 @anthropic-ai/claude-code@2.1.332 # zizmor: ignore[adhoc-packages]
     - name: Authenticate OpenCode
       id: auth
-      if: inputs.phase == 'plan'
+      if: inputs.phase == 'plan' && inputs.model != '' && !startsWith(inputs.model, 'claude-agent/')
       uses: ftes/ci/opencode-auth@0e4b067199ea2f6a255a26ab43403f6f6acb5cb6 # v1.0.12
       with:
         client-id: ${{ inputs.client-id }}
@@ -55,7 +62,9 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        OPENCODE_MODEL: ${{ inputs.model }}
         OPENCODE_API_KEY: ${{ steps.auth.outputs.token }}
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.phase == 'plan' && inputs.claude-token || '' }}
         MODE: ${{ inputs.mode }}
         PROMPT: ${{ inputs.prompt }}
         TARGETS: ${{ inputs.targets }}

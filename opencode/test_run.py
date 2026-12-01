@@ -3,13 +3,56 @@ import hashlib
 import io
 import json
 import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import run
 
 
+class ModelTest(unittest.TestCase):
+    def test_model_defaults_to_claude_and_only_allows_known_providers(self):
+        with patch.dict(os.environ, OPENCODE_MODEL=""):
+            self.assertEqual(run.model(), "claude-agent/claude-opus-5-5")
+        with patch.dict(os.environ, OPENCODE_MODEL="claude-agent/opus#high"):
+            self.assertEqual(run.model(), "claude-agent/opus#high")
+        with patch.dict(os.environ, OPENCODE_MODEL="opencode-go/kimi-k3.1-pro"):
+            self.assertEqual(run.model(), "opencode-go/kimi-k3.1-pro")
+        for name in ("openai/gpt", "claude-agent/", "claude-agent/a b", "opencode-go/../x", " claude-agent/opus",
+                     "claude-agent/opus#"):
+            with patch.dict(os.environ, OPENCODE_MODEL=name), self.assertRaisesRegex(ValueError, "OPENCODE_MODEL"):
+                run.model()
+
+    def test_session_passes_only_the_selected_providers_credential(self):
+        secrets = {"CLAUDE_CODE_OAUTH_TOKEN": "claude", "OPENCODE_API_KEY": "go", "GH_TOKEN": "hidden"}
+        with (patch.dict(os.environ, secrets), patch.object(run.subprocess, "run") as login,
+              tempfile.TemporaryDirectory() as home):
+            env = run.session_env(home, run.config(), "opencode-go/kimi-k3.1-pro")
+            login.assert_not_called()
+            self.assertEqual(env["OPENCODE_API_KEY"], "go")
+            self.assertFalse(env.keys() & {"CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN"})
+
+            env = run.session_env(home, run.config(), "claude-agent/claude-sonnet-5-5#high")
+            self.assertEqual(login.call_args.args[0][2:5], ["auth", "login", "claude-agent"])
+            self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], "claude")
+            self.assertEqual(env["HOME"], f"{home}/home")
+            self.assertFalse(env.keys() & {"OPENCODE_API_KEY", "GH_TOKEN"})
+            settings = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+            self.assertEqual(settings["providers"]["claude-agent"]["models"]["claude-sonnet-5-5"]["modelID"],
+                             "claude-sonnet-5-5")
+        with patch.dict(os.environ, CLAUDE_CODE_OAUTH_TOKEN=""), self.assertRaisesRegex(ValueError, "CLAUDE_CODE"):
+            run.session_env("unused", run.config(), "claude-agent/claude-opus-5-5")
+
+
 class CliResultTest(unittest.TestCase):
+    def test_final_object_ignores_a_preamble_and_fence(self):
+        self.assertEqual(run.final_object('{"ok": true}'), {"ok": True})
+        self.assertEqual(run.final_object('I read it. {not json}\n\n```json\n{"a": {"b": "}"}}\n```'),
+                         {"a": {"b": "}"}})
+        for text in ('', 'No JSON.', '{"ok": true} trailing', '[1]'):
+            with self.assertRaises(ValueError):
+                run.final_object(text)
+
     def test_final_completed_step_is_the_only_result(self):
         events = [
             {"type": "step_start"},
