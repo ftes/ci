@@ -199,14 +199,33 @@ def result_from_events(events):
     return final_object("".join(chunks))
 
 
+def closes(text, start):
+    """Whether the brace at start is balanced, so a failed candidate isn't a truncated answer."""
+    depth, quoted, escaped = 0, False, False
+    for char in text[start:]:
+        if quoted:
+            escaped, quoted = (False, quoted) if escaped else (char == "\\", char != '"')
+        elif char == '"':
+            quoted = True
+        elif char in "{}":
+            depth += 1 if char == "{" else -1
+            if depth == 0:
+                return True
+    return False
+
+
 def final_object(text):
-    """The JSON object that ends the answer; Claude models may put a sentence or a fence before it."""
+    """The JSON object that ends the answer; Claude models may put a sentence or a fence before it.
+
+    The object must start the answer or a line, so a nested object can't stand in for a truncated one."""
     text = re.sub(r"\s*```\s*$", "", text.strip())
     decoder = json.JSONDecoder()
-    for match in re.finditer(r"\{", text):
+    for match in re.finditer(r"(?:^|(?<=\n))\{", text):
         try:
             value, end = decoder.raw_decode(text, match.start())
         except ValueError:
+            if not closes(text, match.start()):
+                raise ValueError("OpenCode ended with a truncated JSON object") from None
             continue
         if not text[end:].strip():
             check(type(value) is dict, "Expected a JSON object")

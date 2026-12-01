@@ -26,13 +26,10 @@ inputs:
     description: Tree sealed by normalize. Required for verify and publish.
     default: ""
   model:
-    description: "Model for infer and repair: claude-agent/<model> (default claude-agent/claude-opus-5-5) or opencode-go/<model>. Pass vars.OPENCODE_MODEL."
+    description: "Model for infer and repair: claude-agent/<model>, default claude-agent/claude-opus-5-5. Pass vars.OPENCODE_MODEL; an opencode-go/ model falls back to the default because inference holds no OIDC."
     default: ""
   claude-token:
     description: Claude Code subscription credential, for claude-agent models. Used only by infer and repair.
-    default: ""
-  model-token:
-    description: Short-lived OpenCode model token from opencode-auth, for opencode-go models. Used only by infer and repair.
     default: ""
   editor-tools:
     description: "mise: use the caller's test-mode ftes/ci/setup toolchain; true: use the caller's nightly-formatter image."
@@ -97,5 +94,4 @@ runs:
         GH_TOKEN: ${{ (inputs.phase == 'select' || inputs.phase == 'publish') && github.token || '' }}
         OPENCODE_MODEL: ${{ inputs.model }}
         CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-token }}
-        OPENCODE_API_KEY: ${{ inputs.model-token }}
       run: PATH="$RUNNER_TEMP/nightly-tools/node_modules/.bin:$PATH" python3 -I -B "$GITHUB_ACTION_PATH/nightly.py"

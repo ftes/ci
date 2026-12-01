@@ -47,9 +47,12 @@ class ModelTest(unittest.TestCase):
 class CliResultTest(unittest.TestCase):
     def test_final_object_ignores_a_preamble_and_fence(self):
         self.assertEqual(run.final_object('{"ok": true}'), {"ok": True})
-        self.assertEqual(run.final_object('I read it. {not json}\n\n```json\n{"a": {"b": "}"}}\n```'),
+        self.assertEqual(run.final_object('I read it.\n{not json}\n\n```json\n{"a": {"b": "}"}}\n```'),
                          {"a": {"b": "}"}})
-        for text in ('', 'No JSON.', '{"ok": true} trailing', '[1]'):
+        self.assertEqual(run.final_object('Done.\n{\n  "a": [\n    {"b": 1}\n  ]\n}'), {"a": [{"b": 1}]})
+        for text in ('', 'No JSON.', '{"ok": true} trailing', '[1]', 'Inline {"ok": true}',
+                     '{"members": {"Page": {"new": ["x"]}}, "events": {}',
+                     '{\n"members":\n{"Page": {"new": ["x"]}}', '{\n"note": "}",\n"inner":\n{"a": 1}'):
             with self.assertRaises(ValueError):
                 run.final_object(text)
 

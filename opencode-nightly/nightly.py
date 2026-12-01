@@ -258,6 +258,10 @@ def seed_repair(identity, directory, workspace, originals):
 
 def infer(identity, directory, repair=False):
     name = run.model()
+    if not name.startswith("claude-agent/"):
+        # Inference holds no OIDC, which an OpenCode Go token needs; nightly stays on the subscription.
+        print(f"::warning::Nightly runs only Claude models; using {run.DEFAULT_MODEL} instead of {name}.")
+        name = run.DEFAULT_MODEL
     context = json.loads((directory / "nightly-context.json").read_text())
     run.check(all(context.get(key) == value for key, value in identity.items()),
               "Nightly context belongs to another run or base")
@@ -330,10 +334,7 @@ def infer(identity, directory, repair=False):
             return
         if editor_tools and files:
             summary = recorded_summary(state / "summary.json", files)
-    for secret in (os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), os.environ.get("OPENCODE_API_KEY")):
-        if secret:
-            summary = summary.replace(secret, "[redacted]")
-    summary = summary.strip()
+    summary = summary.replace(os.environ["CLAUDE_CODE_OAUTH_TOKEN"], "[redacted]").strip()
     if not files:
         print("No improvement proposed.")
         excerpt = json.dumps(summary[:800]).replace("##[", r"\u0023#[")

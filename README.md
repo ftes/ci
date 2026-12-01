@@ -43,7 +43,9 @@ input; pass the repository Actions variable `vars.OPENCODE_MODEL`. Empty means
 `CLAUDE_CODE_OAUTH_TOKEN` secret as `claude-token`. To switch to OpenCode Go, set the variable to
 `opencode-go/<model>` and set `OPENCODE_CLIENT_ID`. Always run `opencode-auth` with the same
 `model` and pass its `token` as `model-token`; it skips the exchange for Claude models.
-`opencode-scheduled` does that exchange itself: pass it `client-id` instead. Other providers are
+`opencode-scheduled` does that exchange itself: pass it `client-id` instead. `opencode-nightly`
+stays on Claude, since its inference job holds no OIDC: it warns and uses the default for an
+`opencode-go/` model. Other providers are
 rejected, and so are padded values.
 
 ## Interactive OpenCode
@@ -68,8 +70,8 @@ exchange. The model gets neither the App token nor the GitHub job token.
 ## Nightly improvements
 
 Serialize runs with workflow-level concurrency. Run `select` and `infer` in one read-only
-job. Run `infer` only when `select` reports `eligible == 'true'`, passing the model
-credentials only to `infer` and `repair`. Check out the trusted base in every job with
+job. Run `infer` only when `select` reports `eligible == 'true'`, passing the Claude
+subscription credential only to `infer` and `repair`. Check out the trusted base in every job with
 `persist-credentials: false`.
 
 When `infer` reports `proposed == 'true'`, upload `$RUNNER_TEMP/proposal.json`. Start a
