@@ -47,7 +47,16 @@ jobs:
       - uses: ./setup # zizmor: ignore[self-repository]
         with:
           cache: "false"
-      - run: python3 -I -B opencode-nightly/formatter.py
+      - name: Check the offline formatter with Git dependency metadata
+        run: |
+          git init -q deps/git-fixture
+          git -C deps/git-fixture remote add origin https://example.invalid/git-fixture
+          cat > .formatter.exs <<'EOF'
+          {"https://example.invalid/git-fixture\n", 0} =
+            System.cmd("git", ["--git-dir=.git", "config", "remote.origin.url"], cd: "deps/git-fixture")
+          []
+          EOF
+          python3 -I -B opencode-nightly/formatter.py
 
   # `setup` on the fixture project. Erlang must come precompiled: a cold install from source takes
   # ~5 min per job. The reinstall forbids compiling, so it fails if setup's precompiled OS is

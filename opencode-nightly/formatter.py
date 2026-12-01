@@ -27,9 +27,10 @@ def prepare():
     # Keep absolute build paths (compiled dependencies can contain them). Mount libraries from
     # the same Ubuntu runner that built the NIFs. Never mount HOME, the runner temp, or its socket.
     runtime = ["--read-only", "--tmpfs", "/tmp", "--workdir", str(project), "--env", "HOME=/tmp",
-               "--env", "MIX_ENV=test", "--env", f"MIX_ARCHIVES={archives}",
+               "--env", "MIX_ENV=test", "--env", "LANG=C.UTF-8", "--env", f"MIX_ARCHIVES={archives}",
                "--env", f"PATH={elixir}/bin:{erlang}/bin:/usr/bin:/bin"]
-    for source in (project, elixir, erlang, Path("/usr/lib")):
+    # Mix checks Git dependency locks while loading formatter plugins, even with --no-compile.
+    for source in (project, elixir, erlang, Path("/usr/bin/git"), Path("/usr/lib")):
         runtime.extend(["--mount", f"type=bind,src={source},dst={source},readonly"])
     if not archives.is_relative_to(elixir):
         runtime.extend(["--mount", f"type=bind,src={archives},dst={archives},readonly"])
