@@ -15,6 +15,8 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "opencode"))
 import run
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import formatter
 
 
 MODEL = "claude-opus-5-5"
@@ -275,7 +277,9 @@ def infer(identity, directory):
         workspace = Path(tmp)
         originals = materialize(identity["base"], workspace)
         config = settings()
-        editor_tools = os.environ.get("NIGHTLY_EDITOR_TOOLS") == "true"
+        editor_mode = os.environ.get("NIGHTLY_EDITOR_TOOLS", "false")
+        run.check(editor_mode in ("false", "true", "mise"), "Unknown editor-tools mode")
+        editor_tools = editor_mode != "false"
         state = Path(private)
         if editor_tools:
             (state / "paths.json").write_text(json.dumps(list(originals)))
@@ -287,7 +291,8 @@ def infer(identity, directory):
                             f"NIGHTLY_EDIT_PATHS={os.environ['NIGHTLY_EDIT_PATHS']}",
                             f"NIGHTLY_EXCLUDE={os.environ['NIGHTLY_EXCLUDE']}",
                             f"NIGHTLY_MAX_FILE_BYTES={MAX_FILE}",
-                            str(python), "-I", "-B", str(server), str(workspace), str(state)],
+                            str(python), "-I", "-B", str(server), str(workspace), str(state),
+                            *([str(directory / "nightly-formatter.json")] if editor_mode == "mise" else [])],
                 "timeout": {"execution": 180000},
             }}}
             config["policies"].append(run.permission("mcp.use", "nightly"))
@@ -447,7 +452,7 @@ def main():
               and re.fullmatch(r"[0-9]+", run_id) and run.git("rev-parse", "HEAD") == parent,
               "Unexpected nightly event or checkout")
     phase = os.environ["NIGHTLY_PHASE"]
-    if phase in ("infer", "normalize", "verify"):
+    if phase in ("prepare-formatter", "infer", "normalize", "verify"):
         run.check(not any(os.environ.get(key) for key in ("GH_TOKEN", "GITHUB_TOKEN", "OPENCODE_API_KEY",
                                                          "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL")),
                   "Inference and verification must not have GitHub or App credentials")
@@ -457,6 +462,8 @@ def main():
     identity = {"repository": run.REPO, "run": run_id, "base": parent}
     if phase == "select":
         select(base, identity, directory)
+    elif phase == "prepare-formatter":
+        formatter.prepare()
     elif phase == "infer":
         infer(identity, directory)
     elif phase == "normalize":

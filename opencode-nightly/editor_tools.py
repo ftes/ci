@@ -3,14 +3,14 @@
 import difflib
 import json
 from pathlib import Path
-import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import formatter
 import nightly
 
 
-def serve(workspace, state):
+def serve(workspace, state, runtime):
     from mcp.server.fastmcp import FastMCP
 
     mcp = FastMCP("nightly")
@@ -26,12 +26,7 @@ def serve(workspace, state):
         lines = []
         replacements = {}
         for path, text in files.items():
-            result = subprocess.run(
-                ["docker", "run", "--rm", "-i", "--pull=never", "--network=none", "--cap-drop=ALL",
-                 "--security-opt=no-new-privileges", "--pids-limit=256", "--memory=2g",
-                 "nightly-formatter", "timeout", "80", "mix", "format", "--stdin-filename", path, "-"],
-                input=text.encode(), capture_output=True, timeout=90,
-            )
+            result = formatter.format_file(runtime, path, text.encode())
             if result.returncode or len(result.stdout) > nightly.MAX_FILE:
                 raise ValueError(f"Formatter failed for {path}")
             replacements[path] = result.stdout.decode()
@@ -64,4 +59,6 @@ def serve(workspace, state):
 
 
 if __name__ == "__main__":
-    serve(Path(sys.argv[1]), Path(sys.argv[2]))
+    runtime = (json.loads(Path(sys.argv[3]).read_text()) if len(sys.argv) == 4
+               else ["nightly-formatter", "timeout", "80", "mix", "format"])
+    serve(Path(sys.argv[1]), Path(sys.argv[2]), runtime)
