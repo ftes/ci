@@ -3,7 +3,7 @@
 import re
 import sys
 
-from scheduled import (HEX_SHA, REPO, api, app_token, branch_prs, commit, git,
+from publication import (HEX_SHA, REPO, api, app_token, branch_prs, commit, git,
                        published_pr_matches, push, ref, remote_head, require)
 
 

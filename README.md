@@ -8,15 +8,11 @@ per release and merges it once the repo's checks pass, so each repo's CI tests e
 |---|---|
 | [`setup`](setup/action.yml) | Erlang (precompiled) and Elixir with mise, deps and `_build` from the cache, deps compiled; fails if `deps.get` changes `mix.lock` (`mix.lock.oldest` on the oldest lane) |
 | [`playwright-browser`](playwright-browser/action.yml) | the Playwright driver, a browser and its system packages, cached |
-| [`claude`](claude/action.yml) | claude-code-action with the shared model, tool rules and no attribution, a safe step summary |
-| [`claude-tag`](claude-tag/action.yml) | for `@claude`: skips other repositories' and Renovate's PRs, lists maintainers' comments and the allowed `gh` commands |
-| [`claude-review`](claude-review/action.yml) | a PR review's increment since the last one, maintainers' comments and the prompt |
-| [`opencode-auth`](opencode-auth/action.yml) | exchanges the job's GitHub OIDC token for a short-lived service-account `token`; needs `id-token: write` and the service account's `client-id`; pass the output as `OPENCODE_API_KEY` to the OpenCode step |
+| [`opencode-auth`](opencode-auth/action.yml) | for `opencode-go/` models, exchanges the job's GitHub OIDC token for a short-lived service-account `token`; needs `id-token: write`, the service account's `client-id` and `model`; pass the output as `model-token` |
 | [`opencode-install`](opencode-install/action.yml) | installs the pinned OpenCode V2 and Claude Code CLIs |
 | [`opencode`](opencode/action.yml) | gates `/agent`, reconciles PR verdicts, and runs and publishes reviews and commands |
 | [`opencode-nightly`](opencode-nightly/action.yml) | proposes one improvement and opens a checked PR ready for review |
 | [`trusted-publication`](trusted-publication/action.yml) | exposes a Python API to publish a checked Git index as a create-only draft PR |
-| [`review-threads`](review-threads/action.yml) | a PR's open findings by reviewer bots, for Claude to address; [`answer`](review-threads/answer/action.yml) replies, reacts and resolves the fixed ones |
 | [`kamal-deploy`](kamal-deploy/action.yml) | Ruby and Kamal with mise, SSH with pinned host keys, `kamal deploy` |
 | [`elixir-image.yml`](.github/workflows/elixir-image.yml) | reusable: keeps the Dockerfile's hexpm/elixir image on the repo's toolchain |
 | [`usage-rules-sync.yml`](.github/workflows/usage-rules-sync.yml) | reusable: commits `mix usage_rules.sync` to Renovate's PRs |
@@ -31,22 +27,23 @@ Each file's header shows how to call it.
 - **Steps, not jobs.** Triggers, services, matrices, permissions, secrets and the required check
   stay in each repo's workflow, where they can be read and audited. A reusable workflow is only
   for a job that is the same everywhere, and none touches OIDC: a reusable workflow changes the
-  token's claims (Hex's workload identity, Claude's token exchange).
+  token's claims (Hex's workload identity, OpenCode's token exchange).
 - **Flat.** An action here can't call another one at its own commit, so callers compose them.
 - **Small.** A need of one repo is a step next to the shared one in that repo, not a new input.
 
 ## Model selection
 
-Every OpenCode runner (`opencode`, `opencode-nightly`, `opencode-scheduled`) takes a `model`
-input; pass the repository Actions variable `vars.OPENCODE_MODEL`. Empty means
-`claude-agent/claude-opus-5-5`, which runs through the Claude Code subscription: pass the
-`CLAUDE_CODE_OAUTH_TOKEN` secret as `claude-token`. To switch to OpenCode Go, set the variable to
-`opencode-go/<model>` and set `OPENCODE_CLIENT_ID`. Always run `opencode-auth` with the same
-`model` and pass its `token` as `model-token`; it skips the exchange for Claude models.
-`opencode-scheduled` does that exchange itself: pass it `client-id` instead. `opencode-nightly`
-stays on Claude, since its inference job holds no OIDC: it warns and uses the default for an
-`opencode-go/` model. Other providers are
-rejected, and so are padded values.
+Every model session takes the repository Actions variable `vars.OPENCODE_MODEL` as `model`. Empty
+means `claude-agent/claude-opus-5-5` through the Claude Code subscription: pass the
+`CLAUDE_CODE_OAUTH_TOKEN` secret as `claude-token`. `opencode-go/<model>` switches to OpenCode Go,
+which needs a short-lived token from OIDC: run `opencode-auth` with `client-id:
+vars.OPENCODE_CLIENT_ID` and the same `model`, and pass its `token` as `model-token`; it skips the
+exchange for Claude models. Other providers and padded values are rejected.
+
+Only jobs that already hold OIDC switch providers: review and commands, which publish through the
+OpenCode App. A model job without OIDC, such as `opencode-nightly` inference, stays on Claude: for
+an `opencode-go/` model it warns and uses the default. Repos follow the same rule in their own
+model scripts.
 
 ## Interactive OpenCode
 

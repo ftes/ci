@@ -18,6 +18,11 @@ class ModelTest(unittest.TestCase):
             self.assertEqual(run.model(), "claude-agent/opus#high")
         with patch.dict(os.environ, OPENCODE_MODEL="opencode-go/kimi-k3.1-pro"):
             self.assertEqual(run.model(), "opencode-go/kimi-k3.1-pro")
+            with contextlib.redirect_stdout(io.StringIO()) as log:
+                self.assertEqual(run.model(claude_only=True), "claude-agent/claude-opus-5-5")
+            self.assertIn("::warning::", log.getvalue())
+        with patch.dict(os.environ, OPENCODE_MODEL="claude-agent/claude-sonnet-5-5"):
+            self.assertEqual(run.model(claude_only=True), "claude-agent/claude-sonnet-5-5")
         for name in ("openai/gpt", "claude-agent/", "claude-agent/a b", "opencode-go/../x", " claude-agent/opus",
                      "claude-agent/opus#"):
             with patch.dict(os.environ, OPENCODE_MODEL=name), self.assertRaisesRegex(ValueError, "OPENCODE_MODEL"):

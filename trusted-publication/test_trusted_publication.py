@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import scheduled
+import publication as helpers
 import trusted_publication as publication
 
 
@@ -16,12 +16,12 @@ class PublicationTest(unittest.TestCase):
         root = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(chdir(root))
         repo = "owner/project"
-        self.enterContext(patch.object(scheduled, "REPO", repo))
+        self.enterContext(patch.object(helpers, "REPO", repo))
         self.enterContext(patch.object(publication, "REPO", repo))
-        scheduled.git("init", "--quiet")
-        scheduled.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+        helpers.git("init", "--quiet")
+        helpers.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                       "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Base")
-        parent = scheduled.git("rev-parse", "HEAD")
+        parent = helpers.git("rev-parse", "HEAD")
         self.refs = {"main": parent}
         self.prs = {}
         self.enterContext(patch.object(publication, "remote_head", side_effect=self.refs.get))
@@ -32,13 +32,13 @@ class PublicationTest(unittest.TestCase):
         self.args = dict(repository=repo, base="main", parent=parent, branch="update/1",
                          aliases=("legacy/1",), title="Update", body="Checked", commit_body="Version 1")
         Path("version").write_text("1")
-        scheduled.git("add", "version")
+        helpers.git("add", "version")
         Path("version").write_text("unstaged")
 
     def create_branch(self, branch, token, expected, *, source):
         self.assertEqual((token, expected), ("token", ""))
         self.assertNotIn(branch, self.refs)
-        self.assertEqual(scheduled.git("show", f"{source}:version"), "1")
+        self.assertEqual(helpers.git("show", f"{source}:version"), "1")
         self.refs[branch] = source
 
     def create_pr(self, path, *, method, token, payload):
@@ -48,7 +48,7 @@ class PublicationTest(unittest.TestCase):
             return dict(ref=branch, sha=self.refs[branch], repo={"full_name": self.args["repository"]})
 
         return dict(head=revision(payload["head"]), base=revision(payload["base"]),
-                    user={"type": "Bot", "login": scheduled.BOT}, draft=True, state="open", html_url="pr-url")
+                    user={"type": "Bot", "login": helpers.BOT}, draft=True, state="open", html_url="pr-url")
 
     def test_publishes_only_the_index(self):
         self.assertEqual(publication.publish_draft(**self.args), "pr-url")

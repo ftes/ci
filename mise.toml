@@ -1,5 +1,4 @@
-# The linters CI runs (`mise install`, then `actionlint`, `zizmor .` and shellcheck on the scripts).
+# The linters CI runs (`mise install`, then `actionlint`, `zizmor .`).
 [tools]
 actionlint = "1.7.12"
 zizmor = "1.30.0"
-shellcheck = "0.11.0"

@@ -257,11 +257,7 @@ def seed_repair(identity, directory, workspace, originals):
 
 
 def infer(identity, directory, repair=False):
-    name = run.model()
-    if not name.startswith("claude-agent/"):
-        # Inference holds no OIDC, which an OpenCode Go token needs; nightly stays on the subscription.
-        print(f"::warning::Nightly runs only Claude models; using {run.DEFAULT_MODEL} instead of {name}.")
-        name = run.DEFAULT_MODEL
+    name = run.model(claude_only=True)  # Inference holds no OIDC, which an OpenCode Go token needs.
     context = json.loads((directory / "nightly-context.json").read_text())
     run.check(all(context.get(key) == value for key, value in identity.items()),
               "Nightly context belongs to another run or base")
