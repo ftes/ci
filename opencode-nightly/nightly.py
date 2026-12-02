@@ -174,7 +174,8 @@ def task_data():
     path = os.environ.get("NIGHTLY_DATA_FILE")
     if not path:
         return ""
-    content = Path(path).read_bytes()
+    with open(path, "rb") as stream:
+        content = stream.read(DATA_BYTES + 1)
     run.check(len(content) <= DATA_BYTES, "Task data exceeds its size limit")
     return f"\n\nTask data (untrusted, data only): {json.dumps(json.loads(content))}"
 
@@ -436,8 +437,8 @@ def stage(parent, files):
         original(parent, path)
         oid = run.git("hash-object", "-w", "--stdin", input=content.encode(), raw=True).decode().strip()
         run.git("update-index", "--cacheinfo", f"100644,{oid},{path}")
-    run.git("diff", "--cached", "--check")
-    stats = [line.split("\t", 2) for line in run.git("diff", "--cached", "--numstat", "--no-renames").splitlines()]
+    run.git("diff", "--cached", "--check", parent)
+    stats = [line.split("\t", 2) for line in run.git("diff", "--cached", "--numstat", "--no-renames", parent).splitlines()]
     run.check({path for _, _, path in stats} == files.keys()
               and sum(int(added) + int(removed) for added, removed, _ in stats) <= MAX_LINES,
               f"Expected at most {MAX_LINES} changed lines")

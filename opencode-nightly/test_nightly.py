@@ -214,6 +214,33 @@ class NightlyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed the proposal's files"):
             publish()
 
+    def test_restages_on_a_base_that_moved_in_other_files(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+            def commit(path, text):
+                Path(path).parent.mkdir(exist_ok=True)
+                Path(path).write_text(text)
+                run.git("add", ".")
+                run.git("-c", "user.name=Test", "-c", "user.email=test@example.test",
+                        "-c", "commit.gpgsign=false", "commit", "-qm", path)
+                return run.git("rev-parse", "HEAD")
+            run.git("init", "-q")
+            parent = commit("lib/sample.ex", "before\n")
+            unrelated = commit("README.md", "new\n")
+            overlapping = commit("lib/sample.ex", "other\n")
+            run.git("checkout", "-q", parent)
+            files = {"lib/sample.ex": "after\n"}
+            nightly.stage(parent, files)
+            with (patch.dict(os.environ, NIGHTLY_MOVED_BASE="follow"), patch.object(run, "ensure_commit"),
+                  contextlib.redirect_stdout(io.StringIO())):
+                with patch.object(nightly, "remote_head", return_value=unrelated):
+                    self.assertEqual(nightly.current_parent("main", parent, files), unrelated)
+                tree = nightly.stage(unrelated, files)
+                self.assertEqual(run.git("show", f"{tree}:README.md"), "new")
+                self.assertEqual(run.git("show", f"{tree}:lib/sample.ex"), "after")
+                with (patch.object(nightly, "remote_head", return_value=overlapping),
+                      self.assertRaisesRegex(ValueError, "changed the proposal's files")):
+                    nightly.current_parent("main", parent, files)
+
     def test_kinds_of_nightly_do_not_block_each_other(self):
         prs = [{"head": {"ref": "opencode/nightly-1"}, "draft": False},
                {"head": {"ref": "claude/nightly-2"}, "draft": True}]
