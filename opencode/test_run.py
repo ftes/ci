@@ -193,9 +193,11 @@ class PublishTest(unittest.TestCase):
     def test_invalid_labels_block_unless_explicitly_non_blocking(self):
         for body, kind in (("nitpick: Name", "blocking"), ("Not non-blocking: x", "blocking"),
                            ("issue (blocking, non-blocking): x", "blocking"),
+                           ("issue (**blocking**, non-blocking): x", "blocking"),
+                           ("```suggestion\nx\n```", "blocking"),
                            ("**suggestion (non-blocking, test):** x", "non-blocking")):
             [(_, review)] = self.review(findings=[self.finding(body)])
-            self.assertEqual(review["comments"][0]["body"], f"issue ({kind}): {body}")
+            self.assertEqual(review["comments"][0]["body"], f"issue ({kind}):\n\n{body}")
             self.assertEqual(review["event"], "REQUEST_CHANGES" if kind == "blocking" else "APPROVE")
             self.assertIn("1 blocking, 0 non" if kind == "blocking" else "(1 non-blocking", review["body"])
 

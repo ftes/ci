@@ -278,9 +278,9 @@ def labelled(body):
     if re.match(r"(?:issue|suggestion|question|nitpick|todo|thought|note) \((?:blocking|non-blocking)\): \S", body):
         return body, True
     match = re.match(r"[*_`]*[a-z]+[*_` ]*\(([^()\n]*)\)[*_`]*:", body, re.IGNORECASE)
-    decorations = {part.strip().lower() for part in match[1].split(",")} if match else set()
+    decorations = {part.strip(" \t*_`").lower() for part in match[1].split(",")} if match else set()
     kind = "non-blocking" if "non-blocking" in decorations and "blocking" not in decorations else "blocking"
-    return f"issue ({kind}): {body}", False
+    return f"issue ({kind}):\n\n{body}", False  # The body may start with block Markdown, such as a fence.
 
 
 def literal(value):
