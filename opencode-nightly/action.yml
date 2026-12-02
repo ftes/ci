@@ -22,6 +22,30 @@ inputs:
   exclude:
     description: Space-separated glob patterns for source and tests the model must not edit.
     default: ""
+  data-file:
+    description: "JSON file with untrusted task data for infer and repair, at most 64 KB. Pass the same file to both."
+    default: ""
+  reference-dir:
+    description: "Directory of untracked files infer and repair can read in tmp/reference, outside the edits. No symlinks."
+    default: ""
+  instructions:
+    description: "improve: add the survey and simplification instructions; prompt: the prompt file states the task."
+    default: improve
+  branch-prefix:
+    description: "Prefix of the PR's branch, followed by the run ID. An open PR with it stops the next run, so each kind of nightly needs its own, none a prefix of another."
+    default: opencode/nightly-
+  title:
+    description: "Trusted one-line PR title (default: Simplify and the changed files)."
+    default: ""
+  verification:
+    description: "Trusted Markdown for the PR's Verification section, for a caller that replaces the verify phase (default: mix check passed)."
+    default: ""
+  commit-body:
+    description: "Trusted commit body, for the same callers (default: Nightly improvement verified with mix check.)."
+    default: ""
+  moved-base:
+    description: "reject: stop if the default branch moved; follow: publish on its head if it left the proposal's files unchanged."
+    default: reject
   sealed-tree:
     description: Tree sealed by normalize. Required for verify and publish.
     default: ""
@@ -88,6 +112,14 @@ runs:
         NIGHTLY_CONTEXT_PATHS: ${{ inputs.context-paths }}
         NIGHTLY_EDIT_PATHS: ${{ inputs.edit-paths }}
         NIGHTLY_EXCLUDE: ${{ inputs.exclude }}
+        NIGHTLY_DATA_FILE: ${{ inputs.data-file }}
+        NIGHTLY_REFERENCE_DIR: ${{ inputs.reference-dir }}
+        NIGHTLY_INSTRUCTIONS: ${{ inputs.instructions }}
+        NIGHTLY_BRANCH_PREFIX: ${{ inputs.branch-prefix }}
+        NIGHTLY_TITLE: ${{ inputs.title }}
+        NIGHTLY_VERIFICATION: ${{ inputs.verification }}
+        NIGHTLY_COMMIT_BODY: ${{ inputs.commit-body }}
+        NIGHTLY_MOVED_BASE: ${{ inputs.moved-base }}
         CHECKED_TREE: ${{ inputs.sealed-tree }}
         BASE_BRANCH: ${{ github.event.repository.default_branch }}
         TRIGGERING_ACTOR: ${{ github.triggering_actor }}
