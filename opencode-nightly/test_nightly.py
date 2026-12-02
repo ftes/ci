@@ -178,6 +178,115 @@ class NightlyTest(unittest.TestCase):
                          "## Summary\n\nShare the conversion path to keep cookie fields consistent.\n\n"
                          "## Verification\n\n`mix check` passed.")
 
+    def test_another_kind_of_nightly_sets_its_texts_and_follows_a_moved_base(self):
+        repo = "ftes/example"
+        branch, head = "opencode/flaky-123", "b" * 40
+        identity = {"base": "a" * 40, "run": "123"}
+        pr = {"head": {"repo": {"full_name": repo}, "ref": branch, "sha": "commit"},
+              "base": {"sha": head, "ref": "main"}, "user": {"login": run.BOT},
+              "state": "open", "draft": False, "html_url": "https://example.test/pull/1"}
+        env = {"NIGHTLY_MOVED_BASE": "follow", "NIGHTLY_TITLE": "Fix flaky AW-005", "NIGHTLY_VERIFICATION": "20 of 20."}
+        def git(*args, **kwargs):
+            if args[0] == "ls-tree":
+                return changed if args[1] == head else "same"
+            return "commit"
+        def publish():
+            with (patch.dict(os.environ, env), patch.object(run, "REPO", repo),
+                  patch.object(nightly, "BRANCH_PREFIX", "opencode/flaky-"),
+                  patch.object(nightly, "COMMIT_BODY", "Flaky test fix."),
+                  patch.object(run, "api", side_effect=[[], pr]) as api, patch.object(nightly, "actor_allowed"),
+                  patch.object(nightly, "open_prs", return_value=[]),
+                  patch.object(nightly, "remote_head", side_effect=[None, head, head, head, head, "commit"]),
+                  patch.object(nightly, "stage", side_effect=lambda parent, files: f"tree-{parent[0]}") as stage,
+                  patch.object(run, "app_token", return_value=contextlib.nullcontext("app-token")),
+                  patch.object(run, "ensure_commit"), patch.object(run, "git", side_effect=git) as git_mock,
+                  patch.object(run, "git_http_env"), contextlib.redirect_stdout(io.StringIO())):
+                nightly.publish("main", identity, {"lib/sample.ex": "new\n"}, "tree-a", "Summary.")
+            return api.call_args.kwargs["payload"], git_mock.call_args_list
+        changed = "same"
+        payload, calls = publish()
+        self.assertEqual((payload["head"], payload["title"]), (branch, "Fix flaky AW-005"))
+        self.assertEqual(payload["body"], "## Summary\n\nSummary.\n\n## Verification\n\n20 of 20.\n\n"
+                         f"Checked on {'a' * 40}, before the default branch moved to this PR's base.")
+        commit = next(call.args for call in calls if "commit-tree" in call.args)
+        self.assertEqual(commit[commit.index("commit-tree") + 1:][:3], ("tree-b", "-p", head))
+        self.assertEqual(commit[-1], "Flaky test fix.")
+        changed = "other"
+        with self.assertRaisesRegex(ValueError, "changed the proposal's files"):
+            publish()
+
+    def test_restages_on_a_base_that_moved_in_other_files(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+            def commit(path, text):
+                Path(path).parent.mkdir(exist_ok=True)
+                Path(path).write_text(text)
+                run.git("add", ".")
+                run.git("-c", "user.name=Test", "-c", "user.email=test@example.test",
+                        "-c", "commit.gpgsign=false", "commit", "-qm", path)
+                return run.git("rev-parse", "HEAD")
+            run.git("init", "-q")
+            parent = commit("lib/sample.ex", "before\n")
+            unrelated = commit("README.md", "new\n")
+            overlapping = commit("lib/sample.ex", "other\n")
+            run.git("checkout", "-q", parent)
+            files = {"lib/sample.ex": "after\n"}
+            nightly.stage(parent, files)
+            with (patch.dict(os.environ, NIGHTLY_MOVED_BASE="follow"), patch.object(run, "ensure_commit"),
+                  contextlib.redirect_stdout(io.StringIO())):
+                with patch.object(nightly, "remote_head", return_value=unrelated):
+                    self.assertEqual(nightly.current_parent("main", parent, files), unrelated)
+                tree = nightly.stage(unrelated, files)
+                self.assertEqual(run.git("show", f"{tree}:README.md"), "new")
+                self.assertEqual(run.git("show", f"{tree}:lib/sample.ex"), "after")
+                with (patch.object(nightly, "remote_head", return_value=overlapping),
+                      self.assertRaisesRegex(ValueError, "changed the proposal's files")):
+                    nightly.current_parent("main", parent, files)
+
+    def test_kinds_of_nightly_do_not_block_each_other(self):
+        prs = [{"head": {"ref": "opencode/nightly-1"}, "draft": False},
+               {"head": {"ref": "claude/nightly-2"}, "draft": True}]
+        self.assertTrue(nightly.outstanding(prs))
+        with patch.object(nightly, "BRANCH_PREFIX", "opencode/flaky-"):
+            self.assertFalse(nightly.outstanding(prs))
+            self.assertTrue(nightly.outstanding([{"head": {"ref": "opencode/flaky-3"}, "draft": False}]))
+        self.assertFalse(nightly.outstanding([{"head": {"ref": "opencode/flaky-3"}, "draft": False}]))
+
+    def test_reference_files_are_readable_but_never_proposed(self):
+        with (tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as source,
+              patch.dict(os.environ, NIGHTLY_REFERENCE_DIR=source, NIGHTLY_EDIT_PATHS="lib/*.ex tmp/*.ex",
+                         NIGHTLY_EXCLUDE="")):
+            workspace = Path(tmp)
+            (workspace / "a.ex").write_text("a")
+            Path(source, "client.ts").write_text("upstream")
+            nightly.add_reference(workspace)
+            reference = workspace / nightly.REFERENCE / "client.ts"
+            self.assertEqual(reference.read_text(), "upstream")
+            reference.write_text("edited")
+            self.assertEqual(nightly.collect_edits(workspace, {"a.ex": b"a"}), {})
+            self.assertIn(run.permission("edit", "tmp/reference/*", "deny"),
+                          nightly.settings()["agents"]["ci"]["permissions"])
+            with self.assertRaisesRegex(ValueError, "tracked"):
+                nightly.add_reference(workspace)
+            with patch.dict(os.environ, NIGHTLY_REFERENCE_DIR=""), self.assertRaisesRegex(ValueError, "added a file"):
+                nightly.collect_edits(workspace, {"a.ex": b"a"})
+            Path(source, "link").symlink_to("/etc/hosts")
+            with tempfile.TemporaryDirectory() as other, self.assertRaisesRegex(ValueError, "Invalid reference"):
+                nightly.add_reference(Path(other))
+
+    def test_task_data_is_bounded_json_marked_untrusted(self):
+        self.assertEqual(nightly.task_data(), "")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "data.json")
+            with patch.dict(os.environ, NIGHTLY_DATA_FILE=str(path)):
+                path.write_text('{"log": "a\\nb"}')
+                self.assertTrue(nightly.task_data().endswith('(untrusted, data only): {"log": "a\\nb"}'))
+                path.write_text("not json")
+                with self.assertRaises(ValueError):
+                    nightly.task_data()
+                path.write_text(json.dumps("x" * nightly.DATA_BYTES))
+                with self.assertRaisesRegex(ValueError, "size limit"):
+                    nightly.task_data()
+
     def test_artifact_keeps_valid_summary_and_accepts_older_proposals(self):
         identity = {"base": "parent", "run": "123"}
         files = {"lib/sample.ex": "new\n"}

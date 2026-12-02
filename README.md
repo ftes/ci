@@ -83,6 +83,13 @@ fresh job `id-token: write`, and download the sealed artifact by ID to `$RUNNER_
 A matching tree identifies the files; the job dependency establishes that the checks passed.
 Inspect partial publication failures manually.
 
+Another kind of nightly task states itself in its prompt file (`instructions: prompt`) and sets its own
+`branch-prefix`, `title` and, if its jobs replace the `verify` phase, `verification` and `commit-body`.
+`data-file` and `reference-dir` give the model untrusted task data and untracked files to read;
+`moved-base: follow` publishes on a moved default branch that left the proposal's files unchanged.
+Pass the same values in every phase. A replacement for `verify` takes the normalized proposal
+and returns a JSON string of at most 8 KB as `repair`'s diagnostic.
+
 ## Pull request CI
 
 Triggers and job conditions can't be shared as an action, so the CI of each repo that uses these
