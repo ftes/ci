@@ -123,7 +123,7 @@ class PublishTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(run, "REPO", "ftes/fluffy"))
 
-    def review(self, *, before=None, after=None, replay=False, prior=None):
+    def review(self, *, before=None, after=None, replay=False, prior=None, findings=None, counts=(0, 1)):
         pr = self.pr()
         submitted = []
         remaining_reads = iter([pr, before or pr, after or pr])
@@ -147,8 +147,8 @@ class PublishTest(unittest.TestCase):
         with (patch.object(run, "api", side_effect=api),
               patch.object(run, "app_token", return_value=contextlib.nullcontext("app-token")),
               patch.object(run, "agent", return_value={
-                  "summary": "Checked calls", "open_blocking": 0, "open_non_blocking": 1,
-                  "findings": [{"path": " lib/a.ex ", "line": 1, "side": "RIGHT",
+                  "summary": "Checked calls", "open_blocking": counts[0], "open_non_blocking": counts[1],
+                  "findings": findings or [{"path": " lib/a.ex ", "line": 1, "side": "RIGHT",
                                 "body": "suggestion (non-blocking): Verify the result"}],
               }) as agent,
               patch.object(run, "snapshot_diff", return_value=("b" * 40, "diff")),
@@ -162,7 +162,8 @@ class PublishTest(unittest.TestCase):
             agent.assert_called_once()
             self.assertIn("Review mode: full.", agent.call_args.args[0])
             self.assertTrue(any(arg.startswith("query=query(") for arg in gh.call_args.args))
-            self.assertEqual(reconcile.call_count, int(before is None and after is None))
+            self.assertEqual(reconcile.call_count, int(before is None and after is None
+                                                       and submitted[0][1]["event"] == "APPROVE"))
         return submitted
 
     def test_review_posts_validated_path_and_marker_once_across_retries(self):
@@ -173,6 +174,39 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(review["commit_id"], self.pr()["head"]["sha"])
         self.assertEqual(review["comments"][0]["path"], "lib/a.ex")
         self.assertIn("Checked calls\n\n<!-- opencode-review:", review["body"])
+
+    def finding(self, body, line=1, **kw):
+        return {"path": "lib/a.ex", "line": line, "side": "RIGHT", "body": body} | kw
+
+    def test_findings_without_a_usable_location_move_to_the_body_and_keep_the_verdict(self):
+        hostile = "issue (blocking): @alice\n```\r</details><!-- hidden\n\n# Title"
+        [(_, review)] = self.review(counts=(1, 2), findings=[
+            self.finding("note (non-blocking): Inline"), self.finding("note (non-blocking): Duplicate"),
+            self.finding(hostile, line=9, path="x\n@bob")])
+        self.assertEqual(review["event"], "REQUEST_CHANGES")
+        self.assertEqual([comment["body"] for comment in review["comments"]], ["note (non-blocking): Inline"])
+        self.assertTrue(review["body"].startswith("**Verdict: Issues found: 1 blocking, 2 non-blocking.**"))
+        self.assertIn("\n\n    lib/a.ex:1 (RIGHT)\n    note (non-blocking): Duplicate\n\n", review["body"])
+        self.assertIn("\n\n    x\n    @bob:9 (RIGHT)\n    issue (blocking): @alice\n    ```\n    </details><!-- hidden\n"
+                      "    \n    # Title\n\nChecked calls", review["body"])
+
+    def test_invalid_labels_block_unless_explicitly_non_blocking(self):
+        for body, kind in (("nitpick: Name", "blocking"), ("Not non-blocking: x", "blocking"),
+                           ("issue (blocking, non-blocking): x", "blocking"),
+                           ("**suggestion (non-blocking, test):** x", "non-blocking")):
+            [(_, review)] = self.review(findings=[self.finding(body)])
+            self.assertEqual(review["comments"][0]["body"], f"issue ({kind}): {body}")
+            self.assertEqual(review["event"], "REQUEST_CHANGES" if kind == "blocking" else "APPROVE")
+            self.assertIn("1 blocking, 0 non" if kind == "blocking" else "(1 non-blocking", review["body"])
+
+    def test_other_malformed_findings_still_fail(self):
+        for finding in (self.finding("issue (blocking): Uncounted"), self.finding("note (non-blocking): x", line="1"),
+                        self.finding("note (non-blocking): x", side="BOTH"), self.finding("x" * 3001),
+                        self.finding("<!-- opencode-review: x -->", line=9)):
+            with self.assertRaises(ValueError):
+                self.review(findings=[finding])
+        with self.assertRaisesRegex(ValueError, "too long"):
+            self.review(counts=(30, 0), findings=[self.finding("x" * 3000, line=9)] * 30)
 
     def test_review_rejects_changed_base_ref_or_sha_before_publishing(self):
         for changed in (self.pr(target="stable"), self.pr(base="d" * 40)):

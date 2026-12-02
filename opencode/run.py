@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import urllib.request
 
 
@@ -272,6 +273,22 @@ def text(value, limit):
     return value.strip()
 
 
+def labelled(body):
+    """The body with a valid label, and whether it had one. Only an explicit non-blocking label isn't blocking."""
+    if re.match(r"(?:issue|suggestion|question|nitpick|todo|thought|note) \((?:blocking|non-blocking)\): \S", body):
+        return body, True
+    match = re.match(r"[*_`]*[a-z]+[*_` ]*\(([^()\n]*)\)[*_`]*:", body, re.IGNORECASE)
+    decorations = {part.strip().lower() for part in match[1].split(",")} if match else set()
+    kind = "non-blocking" if "non-blocking" in decorations and "blocking" not in decorations else "blocking"
+    return f"issue ({kind}): {body}", False
+
+
+def literal(value):
+    """An indented code block: no mentions, links or HTML, and no fence to close."""
+    lines = [part for line in value.splitlines() for part in textwrap.wrap(line, 100, break_long_words=False) or [""]]
+    return "\n".join(f"    {line}" for line in lines)
+
+
 def patch_lines(patch):
     left = right = 0
     valid = set()
@@ -495,22 +512,27 @@ def review(number, head, prompt, retargeted=False):
                for item in api(f"pulls/{number}/files", paginate=True)}
     counts = {"blocking": 0, "non-blocking": 0}
     seen = set()
-    comments = []
+    comments, moved, unlabelled = [], [], 0
     for finding in findings:
         fields(finding, "path", "line", "side", "body")
         path, line, side = text(finding["path"], 4096), finding["line"], finding["side"]
         if finding["path"] in patches:
             path = finding["path"]
-        check(type(line) is int and side in ("LEFT", "RIGHT") and (side, line) in patches.get(path, ()),
-              "Finding does not refer to a commentable line of the current PR")
-        check((path, line, side) not in seen, "Duplicate inline finding location")
-        seen.add((path, line, side))
-        body = text(finding["body"], 3000)
-        match = re.match(r"(?:issue|suggestion|question|nitpick|todo|thought|note) \((blocking|non-blocking)\): \S", body)
-        check(match, "Invalid Conventional Comments finding")
-        counts[match[1]] += 1
-        comments.append(dict(path=path, line=line, side=side, body=body))
-    check(blocking >= counts["blocking"] and non_blocking >= counts["non-blocking"], "Inconsistent finding counts")
+        check(type(line) is int and side in ("LEFT", "RIGHT"), "Invalid finding location")
+        body, valid = labelled(text(finding["body"], 3000))
+        unlabelled += not valid
+        counts[re.search(r"\((.*?)\)", body)[1]] += 1
+        if (side, line) in patches.get(path, ()) and (path, line, side) not in seen:
+            seen.add((path, line, side))
+            comments.append(dict(path=path, line=line, side=side, body=body))
+        else:
+            moved.append(literal(f"{path}:{line} ({side})\n{body}"))
+    if moved or unlabelled:
+        print(f"Findings moved to the review body: {len(moved)}; without a valid label: {unlabelled}.")
+    # The model may have counted a finding as non-blocking that has no valid label and so blocks.
+    recount = max(0, counts["blocking"] - blocking)
+    check(recount <= unlabelled and non_blocking >= counts["non-blocking"], "Inconsistent finding counts")
+    blocking, non_blocking = blocking + recount, max(counts["non-blocking"], non_blocking - recount)
     verdict = ("OK to merge." if not non_blocking else f"OK to merge ({non_blocking} non-blocking suggestions).")
     if blocking:
         verdict = f"Issues found: {blocking} blocking, {non_blocking} non-blocking."
@@ -521,7 +543,10 @@ def review(number, head, prompt, retargeted=False):
         own_pr = author == BOT
         event = "COMMENT" if own_pr else ("REQUEST_CHANGES" if blocking else "APPROVE")
         note = "\n\nNo approval or change request was submitted on the app's own PR." if own_pr else ""
-        body = f"**Verdict: {verdict}**\n\n{summary}{note}\n\n<!-- opencode-review: {' '.join(marker)} -->"
+        # Before the summary, whose Markdown could otherwise hide them.
+        extra = "".join(f"Finding without a thread:\n\n{finding}\n\n" for finding in moved)
+        body = f"**Verdict: {verdict}**\n\n{extra}{summary}{note}\n\n<!-- opencode-review: {' '.join(marker)} -->"
+        check(len(body) <= 65536, "Review body too long")  # GitHub's limit.
         # GitHub persists the summary, inline comments, verdict and retry marker together.
         submitted = api(f"pulls/{number}/reviews", token=token, payload={
             "commit_id": head, "event": event, "body": body, "comments": comments,
