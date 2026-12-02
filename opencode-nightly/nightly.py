@@ -535,6 +535,8 @@ def publish(base, identity, files, tree, summary=""):
         title = title[:117] + "..."
     summary = proposal_summary(summary) or "Changed:\n\n" + "\n".join(f"- `{path}`" for path in sorted(files))
     verification = os.environ.get("NIGHTLY_VERIFICATION", "").strip() or "`mix check` passed."
+    if parent != identity["base"]:
+        verification += f"\n\nChecked on {identity['base']}, before the default branch moved to this PR's base."
     body = f"## Summary\n\n{summary}\n\n## Verification\n\n{verification}"
     sha = run.git("-c", f"user.name={run.BOT}",
                   "-c", f"user.email=219766164+{run.BOT}@users.noreply.github.com",
@@ -561,6 +563,7 @@ def main():
               and os.environ["GITHUB_EVENT_NAME"] in ("schedule", "workflow_dispatch")
               and re.fullmatch(r"[0-9]+", run_id) and run.git("rev-parse", "HEAD") == parent,
               "Unexpected nightly event or checkout")
+    run.check(re.fullmatch(r"opencode/[a-z][a-z-]*-", BRANCH_PREFIX), "Expected a branch prefix such as opencode/nightly-")
     phase = os.environ["NIGHTLY_PHASE"]
     if phase in ("prepare-formatter", "infer", "repair", "normalize", "verify"):
         run.check(not any(os.environ.get(key) for key in ("GH_TOKEN", "GITHUB_TOKEN", "OPENCODE_API_KEY",

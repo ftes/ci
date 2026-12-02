@@ -206,7 +206,8 @@ class NightlyTest(unittest.TestCase):
         changed = "same"
         payload, calls = publish()
         self.assertEqual((payload["head"], payload["title"]), (branch, "Fix flaky AW-005"))
-        self.assertEqual(payload["body"], "## Summary\n\nSummary.\n\n## Verification\n\n20 of 20.")
+        self.assertEqual(payload["body"], "## Summary\n\nSummary.\n\n## Verification\n\n20 of 20.\n\n"
+                         f"Checked on {'a' * 40}, before the default branch moved to this PR's base.")
         commit = next(call.args for call in calls if "commit-tree" in call.args)
         self.assertEqual(commit[commit.index("commit-tree") + 1:][:3], ("tree-b", "-p", head))
         self.assertEqual(commit[-1], "Flaky test fix.")
