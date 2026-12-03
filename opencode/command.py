@@ -183,7 +183,7 @@ def command(number, branch, default_branch, is_pr, run_id, prompt, request):
             **{key: request.get(key) for key in ("path", "line", "diff_hunk")},
         })
         result = run.agent(f"{prompt}\nContext: {run.CONTEXT}/{number}.json.",
-                           '{"reply":"...", "title":"one-line commit title if you edited files; otherwise empty"}',
+                           run.structured_output.COMMAND_SCHEMA,
                            settings=settings())
         run.fields(result, "reply", "title")
         reply = run.text(result["reply"], 12000)

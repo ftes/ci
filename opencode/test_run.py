@@ -50,39 +50,11 @@ class ModelTest(unittest.TestCase):
 
 
 class CliResultTest(unittest.TestCase):
-    def test_final_object_ignores_a_preamble_and_fence(self):
-        self.assertEqual(run.final_object('{"ok": true}'), {"ok": True})
-        self.assertEqual(run.final_object('I read it.\n{not json}\n\n```json\n{"a": {"b": "}"}}\n```'),
-                         {"a": {"b": "}"}})
-        self.assertEqual(run.final_object('Done.\n{\n  "a": [\n    {"b": 1}\n  ]\n}'), {"a": [{"b": 1}]})
-        for text in ('', 'No JSON.', '{"ok": true} trailing', '[1]', 'Inline {"ok": true}',
-                     '{"members": {"Page": {"new": ["x"]}}, "events": {}',
-                     '{\n"members":\n{"Page": {"new": ["x"]}}', '{\n"note": "}",\n"inner":\n{"a": 1}'):
-            with self.assertRaises(ValueError):
-                run.final_object(text)
-
-    def test_final_completed_step_is_the_only_result(self):
-        events = [
-            {"type": "step_start"},
-            {"type": "text", "part": {"text": "I'll check."}},
-            {"type": "step_finish", "part": {"reason": "tool-calls"}},
-            {"type": "step_start"},
-            {"type": "text", "part": {"text": '{"ok":'}},
-            {"type": "text", "part": {"text": "true}"}},
-            {"type": "step_finish", "part": {"reason": "stop"}},
-        ]
-        self.assertEqual(run.result_from_events(map(json.dumps, events)), {"ok": True})
-        with self.assertRaisesRegex(ValueError, "did not finish"):
-            run.result_from_events(map(json.dumps, events[:-1]))
-        with self.assertRaisesRegex(ValueError, "provider.rate-limit"):
-            run.result_from_events(map(json.dumps, [*events, {
-                "type": "error", "error": {"type": "provider.rate-limit"},
-            }]))
-
-    def test_review_reads_only_a_completed_submission_from_a_finished_session(self):
-        result = {"summary": "Checked callers.", "open_blocking": 0, "open_non_blocking": 0, "findings": []}
+    def test_session_returns_only_its_last_completed_submission(self):
+        output = run.structured_output
+        result = {"reply": "Checked callers.", "title": ""}
         submission = {"type": "tool_use", "part": {
-            "tool": run.REVIEW_OUTPUT_TOOL, "state": {"status": "completed", "input": result},
+            "tool": output.TOOL, "state": {"status": "completed", "input": result},
         }}
         finish = {"type": "step_finish", "part": {"reason": "stop"}}
         events = [
@@ -92,28 +64,37 @@ class CliResultTest(unittest.TestCase):
             {"type": "step_start"},
             {"type": "text", "part": {"text": "Submitted."}},
         ]
-        self.assertEqual(run.result_from_events(map(json.dumps, [*events, finish]),
-                                                output_tool=run.REVIEW_OUTPUT_TOOL), result)
+        self.assertEqual(output.result_from_events(map(json.dumps, [*events, finish])), result)
         with self.assertRaisesRegex(ValueError, "did not finish"):
-            run.result_from_events(map(json.dumps, events), output_tool=run.REVIEW_OUTPUT_TOOL)
+            output.result_from_events(map(json.dumps, events))
         with self.assertRaisesRegex(ValueError, "did not submit structured output"):
-            run.result_from_events(map(json.dumps, [
+            output.result_from_events(map(json.dumps, [
                 {"type": "tool_use", "part": {"tool": "read", "state": {"status": "completed"}}},
                 submission,
-                {"type": "tool_use", "part": {"tool": run.REVIEW_OUTPUT_TOOL, "state": {"status": "error"}}},
+                {"type": "tool_use", "part": {"tool": output.TOOL, "state": {"status": "error"}}},
                 {"type": "text", "part": {"text": json.dumps(result)}},
                 finish,
-            ]), output_tool=run.REVIEW_OUTPUT_TOOL)
+            ]))
+        with self.assertRaisesRegex(ValueError, "provider.rate-limit"):
+            output.result_from_events(map(json.dumps, [*events, {
+                "type": "error", "error": {"type": "provider.rate-limit"},
+            }]))
+        with self.assertRaisesRegex(ValueError, "other than the submission tool"):
+            output.result_from_events(map(json.dumps, [
+                {"type": "tool_use", "part": {"tool": "read"}}, *events, finish,
+            ]), allow_other_tools=False)
 
     def test_reviewer_never_allows_writes(self):
-        config = run.review_settings()
+        output = run.structured_output
+        config = output.configure(run.config(), output.REVIEW_SCHEMA)
         self.assertEqual(config["share"], "disabled")
         self.assertEqual(config["permissions"][0], run.permission("*", effect="deny"))
         self.assertEqual({rule["action"] for rule in config["permissions"] if rule["effect"] == "allow"},
-                         {"read", "glob", "grep", run.REVIEW_OUTPUT_TOOL})
+                         {"read", "glob", "grep", output.TOOL})
         self.assertEqual([rule for rule in config["policies"] if rule["effect"] == "allow"],
-                         [run.permission("mcp.use", "review")])
-        self.assertEqual(config["mcp"]["servers"]["review"]["command"][:2], ["/usr/bin/env", "-i"])
+                         [run.permission("mcp.use", "workflow_output"),
+                          run.permission("tool.use", f"{output.TOOL}:*")])
+        self.assertEqual(config["mcp"]["servers"]["workflow_output"]["command"][:2], ["/usr/bin/env", "-i"])
 
     def test_review_locations_are_line_and_side_specific(self):
         diff = "@@ -12,2 +42,3 @@\n context\n-old\n+new\n+next\n\\ No newline at end of file"
@@ -190,7 +171,7 @@ class PublishTest(unittest.TestCase):
                 run.review(42, pr["head"]["sha"], "Review")
             agent.assert_called_once()
             self.assertIn("Review mode: full.", agent.call_args.args[0])
-            self.assertEqual(agent.call_args.kwargs["output_tool"], run.REVIEW_OUTPUT_TOOL)
+            self.assertEqual(agent.call_args.args[1], run.structured_output.REVIEW_SCHEMA)
             self.assertTrue(any(arg.startswith("query=query(") for arg in gh.call_args.args))
             self.assertEqual(reconcile.call_count, int(before is None and after is None
                                                        and submitted[0][1]["event"] == "APPROVE"))
