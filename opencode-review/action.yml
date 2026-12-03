@@ -1,0 +1,37 @@
+name: OpenCode snapshot review
+description: Reconcile, prepare, infer, or publish a review from a trusted workflow_run job.
+inputs:
+  stage:
+    description: One of reconcile, prepare, infer, or publish.
+    required: true
+  model:
+    description: Repository OPENCODE_MODEL. Snapshot inference uses Claude subscription models only.
+  claude-token:
+    description: Claude Code subscription credential. Pass only in the infer stage.
+  guidance:
+    description: Additional review guidance from the trusted caller.
+outputs:
+  number:
+    description: Associated pull request number, from reconcile.
+    value: ${{ steps.review.outputs.number }}
+  head:
+    description: Associated pull request head, from reconcile.
+    value: ${{ steps.review.outputs.head }}
+  branch:
+    description: Associated pull request head branch, from reconcile.
+    value: ${{ steps.review.outputs.branch }}
+  ready:
+    description: Whether prepare produced a review input.
+    value: ${{ steps.review.outputs.ready }}
+runs:
+  using: composite
+  steps:
+    - id: review
+      shell: bash
+      env:
+        STAGE: ${{ inputs.stage }}
+        GH_TOKEN: ${{ inputs.stage != 'infer' && github.token || '' }}
+        OPENCODE_MODEL: ${{ inputs.model }}
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-token }}
+        OPENCODE_GUIDANCE: ${{ inputs.guidance }}
+      run: python3 -B "$GITHUB_ACTION_PATH/../opencode/snapshot_review.py" "$STAGE"

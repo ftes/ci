@@ -45,6 +45,15 @@ OpenCode App. A model job without OIDC, such as `opencode-nightly` inference, st
 an `opencode-go/` model it warns and uses the default. Repos follow the same rule in their own
 model scripts.
 
+Automatic reviews that only need the PR diff and bounded changed source can use
+[`opencode-review`](opencode-review/action.yml). Keep the credential-free PR signal in
+`.github/workflows/opencode-review.yml`; a default-branch `workflow_run` workflow checks out
+`github.sha` with full history and composes `reconcile`, `prepare`, `infer`, and `publish`.
+Keep repo-specific eligibility checks in the caller after reconciliation. Pass the Claude
+credential only to inference and give App OIDC only to reconciliation and publication.
+Upload `$RUNNER_TEMP/review-result.json` from inference and download it by artifact ID to
+`$RUNNER_TEMP/review-output` in the fresh publishing job.
+
 ## Interactive OpenCode
 
 Keep event filters, job permissions, concurrency and toolchain setup in the caller. Install the
