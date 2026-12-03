@@ -307,6 +307,11 @@ def active_review(pr, expected):
     return local_pr(pr) and pr["state"] == "open" and not pr["draft"] and snapshot(pr) == expected
 
 
+def snapshot_marker(expected, merge_base):
+    head, ref, base = expected
+    return head, merge_base, hashlib.sha256(ref.encode()).hexdigest(), base
+
+
 def dismiss_review(number, review_id, token, message):
     path = f"pulls/{number}/reviews/{review_id}"
     if api(path)["state"] not in ("APPROVED", "CHANGES_REQUESTED"):
@@ -408,8 +413,7 @@ def review(number, head, prompt, retargeted=False):
     author = pr["user"]["login"]
     check(pr["user"]["type"] != "Bot" or author in REVIEW_BOTS, "Unapproved PR author")
     base, full = snapshot_diff(pr)
-    target = hashlib.sha256(expected[1].encode()).hexdigest()
-    marker = (head, base, target, expected[2])
+    marker = snapshot_marker(expected, base)
     previous, previous_active = previous_review(number)
     if previous_active and previous == marker:
         return
@@ -430,7 +434,15 @@ def review(number, head, prompt, retargeted=False):
             print("Previous review could not be replayed; reviewing the whole PR.")
     if not active_review(context(number), expected):
         return
-    resolved = gh(
+    save("resolved.jsonl", resolved_threads(number))
+    save("pr.diff", full)
+    result = agent(f"{prompt}\nReview mode: {depth}. PR context: {CONTEXT}/{number}.json.",
+                   structured_output.REVIEW_SCHEMA)
+    publish_review(number, pr, marker, result)
+
+
+def resolved_threads(number):
+    return gh(
         "api", "graphql", "--paginate", "-f", f"owner={REPO.split('/')[0]}", "-f", f"name={REPO.split('/')[1]}",
         "-F", f"pr={number}", "-f",
         """query=query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
@@ -443,10 +455,11 @@ def review(number, head, prompt, retargeted=False):
         }""",
         "--jq", '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved)',
     )
-    save("resolved.jsonl", resolved)
-    save("pr.diff", full)
-    result = agent(f"{prompt}\nReview mode: {depth}. PR context: {CONTEXT}/{number}.json.",
-                   structured_output.REVIEW_SCHEMA)
+
+
+def publish_review(number, pr, marker, result):
+    expected = snapshot(pr)
+    author = pr["user"]["login"]
     fields(result, "summary", "open_blocking", "open_non_blocking", "findings")
     summary = text(result["summary"], 12000)
     blocking, non_blocking = result["open_blocking"], result["open_non_blocking"]
@@ -482,7 +495,8 @@ def review(number, head, prompt, retargeted=False):
     if blocking:
         verdict = f"Issues found: {blocking} blocking, {non_blocking} non-blocking."
     with app_token() as token:
-        if not active_review(api(f"pulls/{number}"), expected):
+        current = api(f"pulls/{number}")
+        if not active_review(current, expected) or current["head"]["ref"] != pr["head"]["ref"]:
             print("PR changed; discarding review.")
             return
         own_pr = author == BOT
@@ -494,10 +508,11 @@ def review(number, head, prompt, retargeted=False):
         check(len(body) <= 65536, "Review body too long")  # GitHub's limit.
         # GitHub persists the summary, inline comments, verdict and retry marker together.
         submitted = api(f"pulls/{number}/reviews", token=token, payload={
-            "commit_id": head, "event": event, "body": body, "comments": comments,
+            "commit_id": expected[0], "event": event, "body": body, "comments": comments,
         })
         if not own_pr:
-            if not active_review(api(f"pulls/{number}"), expected):
+            current = api(f"pulls/{number}")
+            if not active_review(current, expected) or current["head"]["ref"] != pr["head"]["ref"]:
                 dismiss_review(number, submitted["id"], token, STALE_VERDICT)
             elif event == "APPROVE":
                 reconcile_reviews(number, token=token)
