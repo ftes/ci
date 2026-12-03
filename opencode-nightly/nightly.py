@@ -445,7 +445,8 @@ def stage(parent, files):
     return run.git("write-tree")
 
 
-def normalize(identity, directory):
+def normalize(identity, directory, rejected_tree=""):
+    run.check(not rejected_tree or re.fullmatch(r"[0-9a-f]{40}", rejected_tree), "Invalid rejected tree")
     parent = identity["base"]
     files, summary = read_proposal(directory / "proposal" / "proposal.json", identity)
     normalized = {}
@@ -455,21 +456,30 @@ def normalize(identity, directory):
         if after != before:
             normalized[path] = after.decode()
     if not normalized:
+        run.check(not rejected_tree, "Nightly repair did not produce a new candidate after formatting")
         print("No changes remain after formatting.")
         return
+    tree = stage(parent, normalized)
+    run.check(tree != rejected_tree, "Nightly repair did not produce a new candidate after formatting")
     artifact = directory / "normalized" / "proposal.json"
     artifact.parent.mkdir()
     if normalized != files:
         summary = ""
     write_proposal(artifact, identity, normalized, summary)
-    output("tree", stage(parent, normalized))
+    output("tree", tree)
 
 
-def check_with_diagnostic():
+def check_environment():
+    # Candidate checks don't report action outputs or configure later steps.
+    command_files = {"GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"}
+    return {key: value for key, value in os.environ.items() if key not in command_files}
+
+
+def check_with_diagnostic(*, allow_repair=False):
     # Preserve the CI log, but retain only its tail for the repair editor.
     command = ["mix", "check"]
     tail = bytearray()
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+    with subprocess.Popen(command, env=check_environment(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
         while chunk := proc.stdout.read1(8192):
             sys.stdout.buffer.write(chunk)
             sys.stdout.buffer.flush()
@@ -480,19 +490,28 @@ def check_with_diagnostic():
         text = tail.decode(errors="replace").strip()
         if status > 0 and text:
             output("diagnostic", json.dumps(text))
+            if allow_repair:
+                return False
         raise subprocess.CalledProcessError(status, command)
+    return True
 
 
-def verify(parent, files, tree):
+def verify(parent, files, tree, artifact_id=""):
     run.check(stage(parent, files) == tree, "The proposal does not match the sealed tree")
     for path, content in files.items():
         Path(path).write_bytes(content.encode())
     if os.environ.get("NIGHTLY_CAPTURE_DIAGNOSTIC") == "true":
-        check_with_diagnostic()
+        if not check_with_diagnostic(allow_repair=bool(artifact_id)):
+            output("verified-artifact", "")
+            output("failed-artifact", artifact_id)
+            return
     else:
-        subprocess.run(["mix", "check"], check=True)
+        subprocess.run(["mix", "check"], env=check_environment(), check=True)
     run.git("diff", "--exit-code")
     run.check(run.git("write-tree") == tree, "Verification changed the checked tree")
+    if artifact_id:
+        output("failed-artifact", "")
+        output("verified-artifact", artifact_id)
 
 
 def check_pr(pr, branch, base, parent, sha):
@@ -580,13 +599,13 @@ def main():
     elif phase in ("infer", "repair"):
         infer(identity, directory, repair=phase == "repair")
     elif phase == "normalize":
-        normalize(identity, directory)
+        normalize(identity, directory, os.environ.get("NIGHTLY_REJECTED_TREE", ""))
     else:
         files, summary = read_proposal(directory / "normalized" / "proposal.json", identity)
         tree = os.environ["CHECKED_TREE"]
         run.check(re.fullmatch(r"[0-9a-f]{40}", tree), "Expected a sealed tree")
         if phase == "verify":
-            verify(parent, files, tree)
+            verify(parent, files, tree, os.environ.get("NIGHTLY_VERIFY_ARTIFACT", ""))
         else:
             run.check(phase == "publish", "Unknown nightly phase")
             publish(base, identity, files, tree, summary)

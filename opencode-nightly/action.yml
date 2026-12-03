@@ -59,12 +59,33 @@ inputs:
     description: "mise: use the caller's test-mode ftes/ci/setup toolchain; true: use the caller's nightly-formatter image."
     default: "false"
   capture-diagnostic:
-    description: "First verification only: return bounded mix check output on failure. The step still fails."
+    description: "First verification only: return bounded mix check output on failure. With managed artifacts, a failure with a diagnostic returns failed-artifact for repair; otherwise the step fails."
     default: "false"
   repair-diagnostic:
     description: JSON string from the failed verification. Used only by repair.
     default: ""
+  manage-artifacts:
+    description: "For infer, repair, normalize, and verify: manage proposal artifacts and validate repair handoffs. The caller schedules at most one repair."
+    default: "false"
+  artifact-id:
+    description: "With managed artifacts: rejected artifact for repair, proposal for normalize, or the sealed artifact ID for verify (with the normalized file already present)."
+    default: ""
+  eligible:
+    description: "Pass the explicit eligibility output from select for managed repair. Missing or declined eligibility fails before inference."
+    default: ""
+  rejected-tree:
+    description: "For normalize on a recheck, pass the original rejected tree. An empty or identical normalized repair fails."
+    default: ""
 outputs:
+  artifact-id:
+    description: Artifact uploaded for a proposal or a normalized tree, with managed artifacts.
+    value: ${{ steps.upload.outputs.artifact-id }}
+  verified-artifact:
+    description: Managed sealed artifact that passed verification.
+    value: ${{ steps.run.outputs.verified-artifact }}
+  failed-artifact:
+    description: Managed sealed artifact rejected by first verification with a diagnostic.
+    value: ${{ steps.run.outputs.failed-artifact }}
   diagnostic:
     description: Bounded diagnostic from a failed mix check, if requested.
     value: ${{ steps.run.outputs.diagnostic }}
@@ -80,6 +101,38 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Validate artifact handoff
+      if: inputs.manage-artifacts == 'true'
+      shell: bash
+      env:
+        PHASE: ${{ inputs.phase }}
+        ARTIFACT_ID: ${{ inputs.artifact-id }}
+        ELIGIBLE: ${{ inputs.eligible }}
+      run: |
+        case "$PHASE" in
+          infer)
+            if [[ -n "$ARTIFACT_ID" ]]; then
+              echo '::error::Initial inference does not take an artifact.'
+              exit 1
+            fi
+            ;;
+          repair|normalize|verify)
+            if [[ ! "$ARTIFACT_ID" =~ ^[0-9]+$ ]]; then
+              echo '::error::Expected a nightly artifact ID.'
+              exit 1
+            fi
+            ;;
+          *) echo '::error::This phase does not manage artifacts.'; exit 1 ;;
+        esac
+        if [[ "$PHASE" == repair && "$ELIGIBLE" != true ]]; then
+          echo '::error::Rejected nightly edit is no longer eligible for repair.'
+          exit 1
+        fi
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      if: inputs.manage-artifacts == 'true' && (inputs.phase == 'repair' || inputs.phase == 'normalize')
+      with:
+        artifact-ids: ${{ inputs.artifact-id }}
+        path: ${{ runner.temp }}/${{ inputs.phase == 'repair' && 'failed' || 'proposal' }}
     - name: Install the pinned model CLIs
       if: inputs.phase == 'infer' || inputs.phase == 'repair'
       shell: bash
@@ -120,6 +173,8 @@ runs:
         NIGHTLY_VERIFICATION: ${{ inputs.verification }}
         NIGHTLY_COMMIT_BODY: ${{ inputs.commit-body }}
         NIGHTLY_MOVED_BASE: ${{ inputs.moved-base }}
+        NIGHTLY_REJECTED_TREE: ${{ inputs.rejected-tree }}
+        NIGHTLY_VERIFY_ARTIFACT: ${{ inputs.manage-artifacts == 'true' && inputs.phase == 'verify' && inputs.artifact-id || '' }}
         CHECKED_TREE: ${{ inputs.sealed-tree }}
         BASE_BRANCH: ${{ github.event.repository.default_branch }}
         TRIGGERING_ACTOR: ${{ github.triggering_actor }}
@@ -127,3 +182,17 @@ runs:
         OPENCODE_MODEL: ${{ inputs.model }}
         CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-token }}
       run: PATH="$RUNNER_TEMP/nightly-tools/node_modules/.bin:$PATH" python3 -I -B "$GITHUB_ACTION_PATH/nightly.py"
+    - name: Require a repair proposal
+      if: inputs.manage-artifacts == 'true' && inputs.phase == 'repair' && steps.run.outputs.proposed != 'true'
+      shell: bash
+      run: |
+        echo '::error::Rejected nightly edit was not repaired.'
+        exit 1
+    - id: upload
+      if: inputs.manage-artifacts == 'true' && (steps.run.outputs.proposed == 'true' || steps.run.outputs.tree != '')
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: nightly-${{ inputs.phase }}-${{ github.job }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/${{ inputs.phase == 'normalize' && 'normalized/proposal.json' || 'proposal.json' }}
+        if-no-files-found: error
+        retention-days: 1
