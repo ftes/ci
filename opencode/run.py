@@ -13,6 +13,9 @@ import tempfile
 import textwrap
 import urllib.request
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "opencode-output"))
+import structured_output
+
 
 BOT = "opencode-agent[bot]"
 LEGACY_BOT = "claude[bot]"
@@ -24,7 +27,6 @@ DIFF_ARGS = ("diff", "--no-ext-diff", "--no-textconv", "--binary")
 READ_TOOLS = ("read", "glob", "grep")
 SAFE_ENV = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR")
 DEFAULT_MODEL = "claude-agent/claude-opus-5-5"
-REVIEW_OUTPUT_TOOL = "review_submit"
 
 
 def check(condition, message):
@@ -187,77 +189,12 @@ def session_env(home, settings, name, *, base=SAFE_ENV):
     return env
 
 
-def result_from_events(events, *, output_tool=None):
-    chunks = []
-    submission = None
-    finished = False
-    for line in events:
-        event = json.loads(line)
-        if event["type"] == "error":
-            error = event.get("error", {})
-            raise ValueError(f"OpenCode failed: {error.get('type', 'unknown error')}: {error.get('message', '')}")
-        if event["type"] == "step_start":
-            chunks = []
-            finished = False
-        if event["type"] == "text" and output_tool is None:
-            chunks.append(event["part"]["text"])
-        if event["type"] == "tool_use" and output_tool is not None:
-            part = event["part"]
-            if part["tool"] == output_tool:
-                state = part["state"]
-                submission = state.get("input") if state["status"] == "completed" else None
-        if event["type"] == "step_finish":
-            finished = event["part"]["reason"] == "stop"
-    check(finished, "OpenCode did not finish its final answer")
-    if output_tool is not None:
-        check(type(submission) is dict, f"OpenCode did not submit structured output with {output_tool}")
-        return submission
-    return final_object("".join(chunks))
-
-
-def closes(text, start):
-    """Whether the brace at start is balanced, so a failed candidate isn't a truncated answer."""
-    depth, quoted, escaped = 0, False, False
-    for char in text[start:]:
-        if quoted:
-            escaped, quoted = (False, quoted) if escaped else (char == "\\", char != '"')
-        elif char == '"':
-            quoted = True
-        elif char in "{}":
-            depth += 1 if char == "{" else -1
-            if depth == 0:
-                return True
-    return False
-
-
-def final_object(text):
-    """The JSON object that ends the answer; Claude models may put a sentence or a fence before it.
-
-    The object must start the answer or a line, so a nested object can't stand in for a truncated one."""
-    text = re.sub(r"\s*```\s*$", "", text.strip())
-    decoder = json.JSONDecoder()
-    for match in re.finditer(r"(?:^|(?<=\n))\{", text):
-        try:
-            value, end = decoder.raw_decode(text, match.start())
-        except (ValueError, RecursionError):
-            if not closes(text, match.start()):
-                raise ValueError("OpenCode ended with a truncated JSON object") from None
-            continue
-        if not text[end:].strip():
-            check(type(value) is dict, "Expected a JSON object")
-            return value
-    raise ValueError("OpenCode did not end its answer with a JSON object")
-
-
-def agent(prompt, shape=None, *, settings=None, output_tool=None):
+def agent(prompt, schema, *, settings=None):
     name = model()
+    settings = structured_output.configure(settings if settings is not None else config(), schema)
     with tempfile.TemporaryDirectory() as tmp:
-        env = session_env(tmp, settings if settings is not None else config(), name)
-        message = f"{prompt}\n\nDo not publish anything. "
-        if output_tool is None:
-            message += f"End with exactly one JSON object, without Markdown fences or prose, in this shape:\n{shape}"
-        else:
-            message += f"When the review is complete, call {output_tool} with the final review, then finish the turn."
+        env = session_env(tmp, settings, name)
+        message = f"{prompt}\n\nDo not publish anything. {structured_output.INSTRUCTIONS}"
         events_path = Path(tmp) / "events"
         with events_path.open("w") as events:
             run = subprocess.run(
@@ -266,7 +203,7 @@ def agent(prompt, shape=None, *, settings=None, output_tool=None):
                 env=env, stdout=events, check=False,
             )
         with events_path.open() as events:
-            result = result_from_events(events, output_tool=output_tool)
+            result = structured_output.result_from_events(events)
         run.check_returncode()
         return result
 
@@ -463,20 +400,6 @@ def reconcile_reviews(number, token=None):
                     dismiss_review(number, review_id, credential, message)
 
 
-def review_settings():
-    settings = config()
-    server = Path(__file__).with_name("review_output.py").resolve()
-    settings["mcp"] = {"servers": {"review": {
-        "type": "local",
-        "codemode": False,
-        "protocol": "legacy",
-        "command": ["/usr/bin/env", "-i", sys.executable, "-I", "-B", str(server)],
-    }}}
-    settings["policies"].append(permission("mcp.use", "review"))
-    settings["permissions"].append(permission(REVIEW_OUTPUT_TOOL))
-    return settings
-
-
 def review(number, head, prompt, retargeted=False):
     pr = api(f"pulls/{number}")
     expected = snapshot(pr)
@@ -523,7 +446,7 @@ def review(number, head, prompt, retargeted=False):
     save("resolved.jsonl", resolved)
     save("pr.diff", full)
     result = agent(f"{prompt}\nReview mode: {depth}. PR context: {CONTEXT}/{number}.json.",
-                   settings=review_settings(), output_tool=REVIEW_OUTPUT_TOOL)
+                   structured_output.REVIEW_SCHEMA)
     fields(result, "summary", "open_blocking", "open_non_blocking", "findings")
     summary = text(result["summary"], 12000)
     blocking, non_blocking = result["open_blocking"], result["open_non_blocking"]

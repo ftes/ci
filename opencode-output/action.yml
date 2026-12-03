@@ -1,0 +1,12 @@
+name: OpenCode structured output
+description: Exposes the pinned Python module for submitting and reading schema-backed OpenCode results.
+outputs:
+  python-path:
+    description: Directory containing the structured_output Python module.
+    value: ${{ steps.path.outputs.python-path }}
+runs:
+  using: composite
+  steps:
+    - id: path
+      shell: bash
+      run: echo "python-path=$GITHUB_ACTION_PATH" >> "$GITHUB_OUTPUT"
