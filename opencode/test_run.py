@@ -99,6 +99,7 @@ class CliResultTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "did not submit structured output"):
             run.result_from_events(map(json.dumps, [
                 {"type": "tool_use", "part": {"tool": "read", "state": {"status": "completed"}}},
+                submission,
                 {"type": "tool_use", "part": {"tool": run.REVIEW_OUTPUT_TOOL, "state": {"status": "error"}}},
                 {"type": "text", "part": {"text": json.dumps(result)}},
                 finish,

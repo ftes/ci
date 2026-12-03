@@ -203,8 +203,9 @@ def result_from_events(events, *, output_tool=None):
             chunks.append(event["part"]["text"])
         if event["type"] == "tool_use" and output_tool is not None:
             part = event["part"]
-            if part["tool"] == output_tool and part["state"]["status"] == "completed":
-                submission = part["state"]["input"]
+            if part["tool"] == output_tool:
+                state = part["state"]
+                submission = state.get("input") if state["status"] == "completed" else None
         if event["type"] == "step_finish":
             finished = event["part"]["reason"] == "stop"
     check(finished, "OpenCode did not finish its final answer")
