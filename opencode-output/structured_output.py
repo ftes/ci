@@ -71,12 +71,12 @@ def result_from_events(events, *, allow_other_tools=True):
                 raise TypeError
             if kind == "tool_use":
                 tool = event["part"]["tool"]
-                # Results must describe the finished work, not an earlier worktree.
-                submission = None
                 if tool == TOOL:
                     state = event["part"]["state"]
-                    if state["status"] == "completed":
-                        submission = state.get("input")
+                    submission = state.get("input") if state["status"] == "completed" else None
+                elif tool not in ("read", "glob", "grep"):
+                    # Preserve results across reads; require a fresh result after any tool that could change the work.
+                    submission = None
             if kind == "step_start":
                 finished = False
             if kind == "step_finish":
