@@ -80,19 +80,33 @@ job. Run `infer` only when `select` reports `eligible == 'true'`, passing the Cl
 subscription credential only to `infer` and `repair`. Check out the trusted base in every job with
 `persist-credentials: false`.
 
-When `infer` reports `proposed == 'true'`, upload `$RUNNER_TEMP/proposal.json`. Start a
-separate verification job only when that artifact exists. Use `cache-mode: none` and no model
-credentials or OIDC. Pass `cache: 'false'` to `setup` and `playwright-browser` when using them
-in that job. Download the proposal by artifact ID to `$RUNNER_TEMP/proposal`, then run
-`normalize`. If it returns no tree, stop. Otherwise upload `$RUNNER_TEMP/normalized/proposal.json`
-and run `verify` with the sealed tree.
+Set `manage-artifacts: 'true'` on `infer`, `repair`, `normalize`, and `verify` to share
+the artifact handoff and single-repair checks. Start verification in a fresh job only
+when inference returns an `artifact-id`. Use `cache-mode: none` and no model credentials or
+OIDC. Pass `cache: 'false'` to `setup` and `playwright-browser` when using them in that job.
+Pass the proposal ID to `normalize` as `artifact-id`. It outputs the formatted tree and the
+ID of the sealed artifact. If there is no tree, skip verification. After any repo-specific test
+setup, pass the sealed tree and artifact ID to `verify`.
+
+Use `capture-diagnostic: 'true'` in the first verification job only. It returns either
+`verified-artifact` or, for a failed check with a bounded diagnostic, `failed-artifact` and
+`diagnostic`. Other failures stop the job. Run `repair` in a fresh inference job only for
+that failed artifact. Pass the original focus to `select` and its `eligible` output, the failed
+artifact ID, and the diagnostic to `repair`. Invoke `repair` even if `select` reports ineligible:
+the action fails the job without running the editor. A repair that produces no proposal also fails.
+
+Normalize and check a repair in a fresh job with the same setup as first verification.
+Pass the first check's tree as `rejected-tree` to `normalize`; an empty or identical repair fails
+before sealing. Run `verify` without diagnostic capture, so failure cannot start another repair.
 
 Run `publish` only when verification succeeded and the sealed artifact exists. Give only this
 fresh job `id-token: write`, and download the sealed artifact by ID to `$RUNNER_TEMP/normalized`.
 A matching tree identifies the files; the job dependency establishes that the checks passed.
 Inspect partial publication failures manually.
 
-Another kind of nightly task states itself in its prompt file (`instructions: prompt`) and sets its own
+Callers that manage artifacts themselves can omit `manage-artifacts` and continue to download
+and upload the proposal files explicitly. Another kind of nightly task states itself in
+its prompt file (`instructions: prompt`) and sets its own
 `branch-prefix`, `title` and, if its jobs replace the `verify` phase, `verification` and `commit-body`.
 `data-file` and `reference-dir` give the model untrusted task data and untracked files to read;
 `moved-base: follow` publishes on a moved default branch that left the proposal's files unchanged.

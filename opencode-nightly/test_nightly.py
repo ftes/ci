@@ -33,6 +33,36 @@ class NightlyTest(unittest.TestCase):
                 nightly.check_with_diagnostic()
                 self.assertFalse(outputs.exists())
 
+    def test_managed_verification_only_routes_diagnosed_failures_to_repair(self):
+        source = Path("lib/sample.ex")
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+            source.parent.mkdir()
+            mix = Path(tmp, "mix")
+            mix.touch(mode=0o755)
+            outputs = Path(tmp, "outputs")
+            with (patch.dict(os.environ, PATH=tmp, GITHUB_OUTPUT=str(outputs), NIGHTLY_CAPTURE_DIAGNOSTIC="true"),
+                  patch.object(nightly, "stage", return_value="tree"),
+                  patch.object(run, "git", return_value="tree"),
+                  contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO()))):
+                mix.write_text("#!/bin/sh\n[ -z \"$GITHUB_OUTPUT\" ] || exit 99\nprintf 'compiler error\\n'\nexit 1\n")
+                nightly.verify("base", {str(source): "formatted\n"}, "tree", "123")
+                self.assertEqual(outputs.read_text().splitlines(),
+                                 ['diagnostic="compiler error"', "verified-artifact=", "failed-artifact=123"])
+                outputs.unlink()
+                mix.write_text("#!/bin/sh\nexit 1\n")
+                with self.assertRaises(subprocess.CalledProcessError):
+                    nightly.verify("base", {str(source): "formatted\n"}, "tree", "123")
+                self.assertFalse(outputs.exists())
+                mix.write_text("#!/bin/sh\nexit 0\n")
+                nightly.verify("base", {str(source): "formatted\n"}, "tree", "124")
+                self.assertEqual(outputs.read_text().splitlines(), ["failed-artifact=", "verified-artifact=124"])
+                outputs.unlink()
+                mix.write_text("#!/bin/sh\nprintf 'compiler error\\n'\nexit 1\n")
+                with patch.dict(os.environ, NIGHTLY_CAPTURE_DIAGNOSTIC="false"):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        nightly.verify("base", {str(source): "formatted\n"}, "tree", "125")
+                self.assertFalse(outputs.exists())
+
     def test_repair_seeds_only_the_matching_sealed_proposal_in_the_editor_workspace(self):
         identity = {"repository": "ftes/example", "base": "base", "run": "123"}
         files = {"lib/a.ex": "failed edit"}
@@ -75,6 +105,28 @@ class NightlyTest(unittest.TestCase):
             nightly.normalize(identity, directory)
             self.assertEqual(nightly.read_proposal(directory / "normalized/proposal.json", identity),
                              ({"lib/a.ex": "formatted"}, ""))
+
+    def test_recheck_rejects_an_empty_or_identical_normalized_tree_before_sealing(self):
+        identity = {"base": "parent"}
+        rejected_tree = "a" * 40
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.dict(os.environ, NIGHTLY_EDIT_PATHS="lib/*.ex", NIGHTLY_EXCLUDE=""),
+              patch.object(nightly, "original", return_value=b"old"),
+              patch.object(run, "capture") as format_file,
+              patch.object(nightly, "stage", return_value=rejected_tree) as stage,
+              patch.object(nightly, "output") as output):
+            directory = Path(tmp)
+            (directory / "proposal").mkdir()
+            nightly.write_proposal(directory / "proposal/proposal.json", identity, {"lib/a.ex": "raw"}, "")
+            for formatted in (b"old", b"formatted"):
+                format_file.return_value = formatted
+                with self.assertRaisesRegex(ValueError, "did not produce a new candidate"):
+                    nightly.normalize(identity, directory, rejected_tree)
+                self.assertFalse((directory / "normalized").exists())
+                output.assert_not_called()
+            stage.return_value = "b" * 40
+            nightly.normalize(identity, directory, rejected_tree)
+            output.assert_called_once_with("tree", "b" * 40)
 
     def test_verify_checks_the_formatted_tree_and_detects_check_time_edits(self):
         source = Path("lib/sample.ex")
