@@ -71,9 +71,12 @@ def result_from_events(events, *, allow_other_tools=True):
                 raise TypeError
             if kind == "tool_use":
                 tool = event["part"]["tool"]
+                # Results must describe the finished work, not an earlier worktree.
+                submission = None
                 if tool == TOOL:
                     state = event["part"]["state"]
-                    submission = state.get("input") if state["status"] == "completed" else None
+                    if state["status"] == "completed":
+                        submission = state.get("input")
             if kind == "step_start":
                 finished = False
             if kind == "step_finish":
@@ -109,7 +112,7 @@ def respond(request, schema):
                            "inputSchema": schema}]}
     if method == "tools/call" and request["params"]["name"] == "submit":
         # The publisher still validates the recorded arguments before using them.
-        return {"content": [{"type": "text", "text": "Submission recorded. Finish the turn."}]}
+        return {"content": [{"type": "text", "text": "Submission received for validation. Finish the turn."}]}
     return None
 
 

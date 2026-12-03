@@ -75,6 +75,10 @@ class CliResultTest(unittest.TestCase):
                 {"type": "text", "part": {"text": json.dumps(result)}},
                 finish,
             ]))
+        edit = {"type": "tool_use", "part": {"tool": "edit", "state": {"status": "completed"}}}
+        with self.assertRaisesRegex(ValueError, "did not submit structured output"):
+            output.result_from_events(map(json.dumps, [*events, edit, finish]))
+        self.assertEqual(output.result_from_events(map(json.dumps, [*events, edit, submission, finish])), result)
         with self.assertRaisesRegex(ValueError, "provider.rate-limit"):
             output.result_from_events(map(json.dumps, [*events, {
                 "type": "error", "error": {"type": "provider.rate-limit"},
