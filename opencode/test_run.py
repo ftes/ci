@@ -79,12 +79,41 @@ class CliResultTest(unittest.TestCase):
                 "type": "error", "error": {"type": "provider.rate-limit"},
             }]))
 
+    def test_review_reads_only_a_completed_submission_from_a_finished_session(self):
+        result = {"summary": "Checked callers.", "open_blocking": 0, "open_non_blocking": 0, "findings": []}
+        submission = {"type": "tool_use", "part": {
+            "tool": run.REVIEW_OUTPUT_TOOL, "state": {"status": "completed", "input": result},
+        }}
+        finish = {"type": "step_finish", "part": {"reason": "stop"}}
+        events = [
+            {"type": "step_start"},
+            submission,
+            {"type": "step_finish", "part": {"reason": "tool-calls"}},
+            {"type": "step_start"},
+            {"type": "text", "part": {"text": "Submitted."}},
+        ]
+        self.assertEqual(run.result_from_events(map(json.dumps, [*events, finish]),
+                                                output_tool=run.REVIEW_OUTPUT_TOOL), result)
+        with self.assertRaisesRegex(ValueError, "did not finish"):
+            run.result_from_events(map(json.dumps, events), output_tool=run.REVIEW_OUTPUT_TOOL)
+        with self.assertRaisesRegex(ValueError, "did not submit structured output"):
+            run.result_from_events(map(json.dumps, [
+                {"type": "tool_use", "part": {"tool": "read", "state": {"status": "completed"}}},
+                submission,
+                {"type": "tool_use", "part": {"tool": run.REVIEW_OUTPUT_TOOL, "state": {"status": "error"}}},
+                {"type": "text", "part": {"text": json.dumps(result)}},
+                finish,
+            ]), output_tool=run.REVIEW_OUTPUT_TOOL)
+
     def test_reviewer_never_allows_writes(self):
-        config = run.config()
+        config = run.review_settings()
         self.assertEqual(config["share"], "disabled")
         self.assertEqual(config["permissions"][0], run.permission("*", effect="deny"))
         self.assertEqual({rule["action"] for rule in config["permissions"] if rule["effect"] == "allow"},
-                         {"read", "glob", "grep"})
+                         {"read", "glob", "grep", run.REVIEW_OUTPUT_TOOL})
+        self.assertEqual([rule for rule in config["policies"] if rule["effect"] == "allow"],
+                         [run.permission("mcp.use", "review")])
+        self.assertEqual(config["mcp"]["servers"]["review"]["command"][:2], ["/usr/bin/env", "-i"])
 
     def test_review_locations_are_line_and_side_specific(self):
         diff = "@@ -12,2 +42,3 @@\n context\n-old\n+new\n+next\n\\ No newline at end of file"
@@ -161,6 +190,7 @@ class PublishTest(unittest.TestCase):
                 run.review(42, pr["head"]["sha"], "Review")
             agent.assert_called_once()
             self.assertIn("Review mode: full.", agent.call_args.args[0])
+            self.assertEqual(agent.call_args.kwargs["output_tool"], run.REVIEW_OUTPUT_TOOL)
             self.assertTrue(any(arg.startswith("query=query(") for arg in gh.call_args.args))
             self.assertEqual(reconcile.call_count, int(before is None and after is None
                                                        and submitted[0][1]["event"] == "APPROVE"))
