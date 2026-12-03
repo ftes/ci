@@ -65,16 +65,16 @@ inputs:
     description: JSON string from the failed verification. Used only by repair.
     default: ""
   manage-artifacts:
-    description: "For infer, repair, normalize, and verify: manage proposal artifacts and enforce the single-repair checks."
+    description: "For infer, repair, normalize, and verify: manage proposal artifacts and validate repair handoffs. The caller schedules at most one repair."
     default: "false"
   artifact-id:
-    description: "With managed artifacts: rejected artifact for repair, proposal for normalize, or the already-downloaded and sealed artifact for verify."
+    description: "With managed artifacts: rejected artifact for repair, proposal for normalize, or the sealed artifact ID for verify (with the normalized file already present)."
     default: ""
   eligible:
-    description: "Eligibility from select. A managed repair fails before inference if select declined the repair."
-    default: "true"
+    description: "Pass the explicit eligibility output from select for managed repair. Missing or declined eligibility fails before inference."
+    default: ""
   rejected-tree:
-    description: "For normalize on a recheck: the original rejected tree. An empty or identical normalized repair fails."
+    description: "For normalize on a recheck, pass the original rejected tree. An empty or identical normalized repair fails."
     default: ""
 outputs:
   artifact-id:

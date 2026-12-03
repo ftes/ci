@@ -98,14 +98,20 @@ the action fails the job without running the editor. A repair that produces no p
 Normalize and check a repair in a fresh job with the same setup as first verification.
 Pass the first check's tree as `rejected-tree` to `normalize`; an empty or identical repair fails
 before sealing. Run `verify` without diagnostic capture, so failure cannot start another repair.
+The caller enforces the one-attempt limit by wiring only the first verification job to `repair`.
 
-Run `publish` only when verification succeeded and the sealed artifact exists. Give only this
-fresh job `id-token: write`, and download the sealed artifact by ID to `$RUNNER_TEMP/normalized`.
-A matching tree identifies the files; the job dependency establishes that the checks passed.
-Inspect partial publication failures manually.
+In managed workflows, expose `steps.check.outputs.verified-artifact` as an output of the
+verification job. Run `publish` only when a successful verification or recheck job has a
+nonempty `verified-artifact`. Use that artifact's ID and the normalized tree from the same
+job. A diagnosed failure can leave the verification job green and its sealed artifact
+available; neither authorizes publication. `failed-artifact` is only for repair.
+
+Give only the fresh publishing job `id-token: write`, and download the selected artifact by
+ID to `$RUNNER_TEMP/normalized`. Inspect partial publication failures manually.
 
 Callers that manage artifacts themselves can omit `manage-artifacts` and continue to download
-and upload the proposal files explicitly. Another kind of nightly task states itself in
+and upload the proposal files explicitly. Publish only when the check step itself succeeded,
+even if the job used `continue-on-error` to capture a repair diagnostic. Another kind of nightly task states itself in
 its prompt file (`instructions: prompt`) and sets its own
 `branch-prefix`, `title` and, if its jobs replace the `verify` phase, `verification` and `commit-body`.
 `data-file` and `reference-dir` give the model untrusted task data and untracked files to read;
