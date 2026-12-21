@@ -19,8 +19,7 @@ inputs:
     description: A known_hosts file in the repo; SSH, and with it Kamal, then accepts only those host keys. Empty trusts a host on first use.
     default: ""
   mise-version:
-    description: The mise version to install
-    default: "2026.11.12"
+    description: Optional mise version override. Defaults to the latest stable release older than 24 hours.
 
 runs:
   using: composite
@@ -47,6 +46,7 @@ runs:
       uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
       with:
         version: ${{ inputs.mise-version }}
+        auto_update: true
         install_args: ruby gem:kamal
 
     - name: Configure SSH
