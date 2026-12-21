@@ -120,17 +120,21 @@ def last_skip(base, focus):
 def skip_history(base, focus):
     paths = os.environ["NIGHTLY_FOCUS_PATHS"].split()
     run.check(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", focus), "Skip history requires a focus slug")
-    run.check(all(re.fullmatch(SOURCE_PATH, path.rstrip("/"), re.ASCII) for path in paths),
+    run.check(all(part not in (".", "..") and re.fullmatch(r"[\w.*-]+", part, re.ASCII)
+                  for path in paths for part in path.removesuffix("/").split("/")),
               "Invalid focus paths")
-    history = {"focus_paths": paths, "last_skip_for_focus": "", "changed_paths_since_skip": ""}
+    history = {"focus_paths": paths, "last_skip_for_focus": "", "changed_paths_since_skip": "",
+               "skip_diff_status": "unavailable"}
     try:
         sha = last_skip(base, focus)
         if re.fullmatch(r"[0-9a-f]{40}", sha):
             history["last_skip_for_focus"] = sha
             run.git("merge-base", "--is-ancestor", sha, "HEAD", stderr=subprocess.DEVNULL)
-            history["changed_paths_since_skip"] = run.git(
+            changed = run.git(
                 "diff", "--no-ext-diff", "--no-textconv", "--name-only", sha, "HEAD", "--", *paths
-            )[:4000]
+            )
+            history["changed_paths_since_skip"] = changed[:4000]
+            history["skip_diff_status"] = "truncated" if len(changed) > 4000 else "complete"
     except (subprocess.CalledProcessError, ValueError, KeyError, TypeError):
         print("Nightly skip history unavailable or outside the checkout.")
     return history

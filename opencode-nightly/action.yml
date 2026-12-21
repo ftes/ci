@@ -17,7 +17,7 @@ inputs:
     description: "On select before initial inference, remember skips by focus slug. Requires actions: read."
     default: "false"
   focus-paths:
-    description: "With skip-history: space-separated repository paths to show the editor and scope the diff."
+    description: "With skip-history: space-separated repository paths to show the editor and scope the diff. Supports Git * wildcards."
     default: ""
   context-paths:
     description: Space-separated tracked paths included in the model workspace.

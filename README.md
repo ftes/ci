@@ -93,9 +93,14 @@ focus-paths: lib/request.ex test/request_test.exs
 Choose the rotation, lowercase focus slug, paths and review criteria in the caller.
 On repair, reuse the focus and omit `skip-history`. The editor gets `focus_paths`,
 `last_skip_for_focus` (a commit SHA) and `changed_paths_since_skip` (up to 4,000
-characters of `git diff --name-only`) as data. Paths scope the diff only; omitting
-them covers the whole repository. Use a deeper checkout for more history. Missing
-history or a base outside the checkout leaves the diff empty.
+characters of `git diff --name-only`) as data. `skip_diff_status` is `complete`
+(possibly empty), `truncated` or `unavailable` (for example, when the last skip
+is outside the checkout).
+
+Use space-separated repository-relative paths such as `.github/workflows/` or
+`test/request*`. Each component accepts ASCII letters, digits, `_`, `-`, `.`
+and Git's `*` wildcard; `.` and `..` components are invalid. Paths scope only
+the diff. Omitting them covers the whole repository.
 
 After a successful `infer` with no edits, the action uploads a `nightly-skip-<focus>`
 marker for 14 days. Selection uses only artifact metadata from the last 30 runs of

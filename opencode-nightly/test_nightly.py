@@ -16,13 +16,13 @@ class NightlyTest(unittest.TestCase):
     def test_skip_history_scopes_the_diff_to_the_latest_local_workflow_skip(self):
         with (tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp),
               patch.dict(os.environ, GITHUB_WORKFLOW_REF="ftes/example/.github/workflows/tasks.yml@refs/heads/main",
-                         GITHUB_RUN_ID="9", NIGHTLY_FOCUS_PATHS="lib/a.ex test/"),
+                         GITHUB_RUN_ID="9", NIGHTLY_FOCUS_PATHS="lib/a* .github/workflows/"),
               patch.object(run, "REPO", "ftes/example"), patch.object(run, "api") as api):
             run.git("init", "-q")
-            for name in ("lib", "test"):
-                Path(name).mkdir()
+            for name in ("lib", ".github/workflows"):
+                Path(name).mkdir(parents=True)
             for text in ("first", "second", "third"):
-                for path in ("lib/a.ex", "lib/b.ex", "test/a.exs"):
+                for path in ("lib/a.ex", "lib/b.ex", ".github/workflows/test.yml"):
                     Path(path).write_text(text)
                 run.git("add", ".")
                 run.git("-c", "user.name=test", "-c", "user.email=test@example.com",
@@ -37,10 +37,28 @@ class NightlyTest(unittest.TestCase):
                         "created_at": str(i)} for i in reversed(range(1, 10))]
             api.side_effect = [{"workflow_runs": runs}, {"artifacts": markers}]
             self.assertEqual(nightly.skip_history("main", "requests"),
-                             {"focus_paths": ["lib/a.ex", "test/"], "last_skip_for_focus": sha,
-                              "changed_paths_since_skip": "lib/a.ex\ntest/a.exs"})
+                             {"focus_paths": ["lib/a*", ".github/workflows/"], "last_skip_for_focus": sha,
+                              "skip_diff_status": "complete",
+                              "changed_paths_since_skip": ".github/workflows/test.yml\nlib/a.ex"})
             self.assertEqual(api.call_args_list[0].args, ("actions/workflows/tasks.yml/runs?branch=main&per_page=30",))
             self.assertEqual(api.call_args_list[1].args, ("actions/artifacts?name=nightly-skip-requests&per_page=100",))
+
+    def test_focus_paths_reject_traversal_and_pathspec_magic_without_widening_edits(self):
+        for path in (".", "..", "lib/../x", "./lib", "/lib", "lib//x", ":(exclude)lib"):
+            with self.subTest(path=path), patch.dict(os.environ, NIGHTLY_FOCUS_PATHS=path):
+                with self.assertRaisesRegex(ValueError, "Invalid focus paths"):
+                    nightly.skip_history("main", "requests")
+        with patch.dict(os.environ, NIGHTLY_EDIT_PATHS="lib/*.ex", NIGHTLY_EXCLUDE=""):
+            self.assertFalse(nightly.editable("lib/.hidden/x.ex"))
+
+    def test_skip_diff_distinguishes_empty_and_truncated_results(self):
+        with (patch.dict(os.environ, NIGHTLY_FOCUS_PATHS=""),
+              patch.object(nightly, "last_skip", return_value="a" * 40),
+              patch.object(run, "git", side_effect=["", "", "", "x" * 4001])):
+            self.assertEqual(nightly.skip_history("main", "requests")["skip_diff_status"], "complete")
+            history = nightly.skip_history("main", "requests")
+            self.assertEqual(history["skip_diff_status"], "truncated")
+            self.assertEqual(history["changed_paths_since_skip"], "x" * 4000)
 
     def test_history_is_optional_and_never_uses_an_invalid_or_unreachable_commit(self):
         with (patch.dict(os.environ, NIGHTLY_FOCUS_PATHS="lib test"),
@@ -53,6 +71,7 @@ class NightlyTest(unittest.TestCase):
             git.assert_not_called()
             git.side_effect = subprocess.CalledProcessError(1, "git")
             history = nightly.skip_history("main", "requests")
+            self.assertEqual(history["skip_diff_status"], "unavailable")
             self.assertEqual(history["last_skip_for_focus"], "a" * 40)
             self.assertEqual(history["changed_paths_since_skip"], "")
             git.assert_called_once_with("merge-base", "--is-ancestor", "a" * 40, "HEAD", stderr=subprocess.DEVNULL)
