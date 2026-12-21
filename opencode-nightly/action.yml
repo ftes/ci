@@ -13,6 +13,12 @@ inputs:
   focus:
     description: Trusted focus for this run.
     default: ""
+  skip-history:
+    description: "On select before initial inference, remember skips by focus slug. Requires actions: read."
+    default: "false"
+  focus-paths:
+    description: "With skip-history: space-separated repository paths to show the editor and scope the diff."
+    default: ""
   context-paths:
     description: Space-separated tracked paths included in the model workspace.
     default: AGENTS.md CONTRIBUTING.md mix.exs docs lib test
@@ -162,6 +168,8 @@ runs:
         NIGHTLY_EDITOR_TOOLS: ${{ inputs.editor-tools }}
         NIGHTLY_PROMPT: ${{ inputs.prompt }}
         NIGHTLY_FOCUS: ${{ inputs.focus }}
+        NIGHTLY_SKIP_HISTORY: ${{ inputs.skip-history }}
+        NIGHTLY_FOCUS_PATHS: ${{ inputs.focus-paths }}
         NIGHTLY_CONTEXT_PATHS: ${{ inputs.context-paths }}
         NIGHTLY_EDIT_PATHS: ${{ inputs.edit-paths }}
         NIGHTLY_EXCLUDE: ${{ inputs.exclude }}
@@ -196,3 +204,12 @@ runs:
         path: ${{ runner.temp }}/${{ inputs.phase == 'normalize' && 'normalized/proposal.json' || 'proposal.json' }}
         if-no-files-found: error
         retention-days: 1
+    - name: Remember a skipped focus
+      if: inputs.phase == 'infer' && steps.run.outputs.skipped-focus != ''
+      continue-on-error: true
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: nightly-skip-${{ steps.run.outputs.skipped-focus }}
+        path: ${{ runner.temp }}/nightly-focus.txt
+        retention-days: 14
+        overwrite: true
