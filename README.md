@@ -80,6 +80,32 @@ job. Run `infer` only when `select` reports `eligible == 'true'`, passing the Cl
 subscription credential only to `infer` and `repair`. Check out the trusted base in every job with
 `persist-credentials: false`.
 
+To remember skips, grant `actions: read` to the initial inference job and pass these
+inputs to its `select` step:
+
+```yaml
+phase: select
+focus: request-timeouts
+skip-history: "true"
+focus-paths: lib/request.ex test/request_test.exs
+```
+
+Choose the rotation, lowercase focus slug, paths and review criteria in the caller.
+On repair, reuse the focus and omit `skip-history`. The editor gets `focus_paths`,
+`last_skip_for_focus` (a commit SHA) and `changed_paths_since_skip` (up to 4,000
+characters of `git diff --name-only`) as data. `skip_diff_status` is `complete`
+(possibly empty), `truncated` or `unavailable` (for example, when the last skip
+is outside the checkout).
+
+Use space-separated repository-relative paths such as `.github/workflows/` or
+`test/request*`. Each component accepts ASCII letters, digits, `_`, `-`, `.`
+and Git's `*` wildcard; `.` and `..` components are invalid. Paths scope only
+the diff. Omitting them covers the whole repository.
+
+After a successful `infer` with no edits, the action uploads a `nightly-skip-<focus>`
+marker for 14 days. Selection uses only artifact metadata from the last 30 runs of
+this workflow on the default branch. Lookup and upload are best effort.
+
 Set `manage-artifacts: 'true'` on `infer`, `repair`, `normalize`, and `verify` to share
 the artifact handoff and single-repair checks. Start verification in a fresh job only
 when inference returns an `artifact-id`. Use `cache-mode: none` and no model credentials or

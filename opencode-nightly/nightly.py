@@ -101,6 +101,45 @@ def current_parent(base, parent, files):
     return head
 
 
+def last_skip(base, focus):
+    # Only use metadata from this workflow's own default-branch runs. Never download a marker.
+    workflow = os.environ["GITHUB_WORKFLOW_REF"].split("@refs/", 1)[0].rsplit("/", 1)[-1]
+    runs = run.api(f"actions/workflows/{quote(workflow, safe='')}/runs?branch={quote(base, safe='')}&per_page=30")
+    eligible = {item["id"]: item["head_sha"] for item in runs["workflow_runs"]
+                if item["event"] in ("schedule", "workflow_dispatch") and item["head_branch"] == base
+                and (item["head_repository"] or {}).get("full_name") == run.REPO
+                and str(item["id"]) != os.environ["GITHUB_RUN_ID"]}
+    name = f"nightly-skip-{focus}"
+    artifacts = run.api(f"actions/artifacts?name={name}&per_page=100")
+    matches = (item for item in artifacts["artifacts"] if item["name"] == name and not item["expired"]
+               and (item["workflow_run"] or {}).get("id") in eligible)
+    latest = max(matches, key=lambda item: item["created_at"], default=None)
+    return eligible[latest["workflow_run"]["id"]] if latest else ""
+
+
+def skip_history(base, focus):
+    paths = os.environ["NIGHTLY_FOCUS_PATHS"].split()
+    run.check(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", focus), "Skip history requires a focus slug")
+    run.check(all(part not in (".", "..") and re.fullmatch(r"[\w.*-]+", part, re.ASCII)
+                  for path in paths for part in path.removesuffix("/").split("/")),
+              "Invalid focus paths")
+    history = {"focus_paths": paths, "last_skip_for_focus": "", "changed_paths_since_skip": "",
+               "skip_diff_status": "unavailable"}
+    try:
+        sha = last_skip(base, focus)
+        if re.fullmatch(r"[0-9a-f]{40}", sha):
+            history["last_skip_for_focus"] = sha
+            run.git("merge-base", "--is-ancestor", sha, "HEAD", stderr=subprocess.DEVNULL)
+            changed = run.git(
+                "diff", "--no-ext-diff", "--no-textconv", "--name-only", sha, "HEAD", "--", *paths
+            )
+            history["changed_paths_since_skip"] = changed[:4000]
+            history["skip_diff_status"] = "truncated" if len(changed) > 4000 else "complete"
+    except (subprocess.CalledProcessError, ValueError, KeyError, TypeError):
+        print("Nightly skip history unavailable or outside the checkout.")
+    return history
+
+
 def select(base, identity, directory):
     actor_allowed()
     run.check(follows_base() or remote_head(base) == identity["base"], "The default branch moved")
@@ -114,7 +153,10 @@ def select(base, identity, directory):
                 "state": "merged" if pr["merged_at"] else pr["state"]} for pr in prs[:20] + closed[:10]]
     focus = os.environ["NIGHTLY_FOCUS"].strip()
     run.check(focus and len(focus.splitlines()) == 1 and len(focus) <= 300, "Expected a one-line focus")
-    (directory / "nightly-context.json").write_text(json.dumps(identity | {"focus": focus, "recent_prs": context}))
+    data = identity | {"focus": focus, "recent_prs": context}
+    if os.environ.get("NIGHTLY_SKIP_HISTORY") == "true":
+        data.update(skip_history(base, focus))
+    (directory / "nightly-context.json").write_text(json.dumps(data))
     output("eligible", "true")
 
 
@@ -397,6 +439,9 @@ def infer(identity, directory, repair=False):
         print("No improvement proposed.")
         excerpt = json.dumps(summary[:800]).replace("##[", r"\u0023#[")
         print(f"The model's no-edit summary: {excerpt if summary else '(no final text)'}")
+        if "last_skip_for_focus" in context:
+            (directory / "nightly-focus.txt").write_text(f"{context['focus']} {identity['base']}\n")
+            output("skipped-focus", context["focus"])
         return
     write_proposal(directory / "proposal.json", identity, files, summary)
     output("proposed", "true")
